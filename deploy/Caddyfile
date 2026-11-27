@@ -1,0 +1,12 @@
+# DOMAIN из .env: например "stats.pixelon.uz" → автоматический HTTPS (Let's Encrypt).
+# Без домена (DOMAIN пустой) сайт работает по http://IP-сервера.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy web:3000
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+}
