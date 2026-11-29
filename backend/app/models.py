@@ -349,3 +349,20 @@ class SlotHuntEvent(Base):
     kind: Mapped[str] = mapped_column(String(30))  # created | slot_seen | booked | error | done | ...
     message: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _now_col()
+
+
+class CabinetSession(Base):
+    """Токен кабинета продавца (seller.uzum.uz) для робота слотов. Хранится зашифрованным."""
+
+    __tablename__ = "cabinet_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
+    token_encrypted: Mapped[str] = mapped_column(Text)
+    token_hint: Mapped[str] = mapped_column(String(20), default="")
+    account_name: Mapped[str | None] = mapped_column(Text)
+    seller_id: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(20), default="ok")  # ok | expired | error
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = _now_col()

@@ -99,7 +99,7 @@ async def test_hunt_flow(setup, session):
     h = await session.get(SlotHunt, hunt_id)
     await session.refresh(h)
     assert h.status == "active" and "не настроено" in h.last_error
-    assert (await c.get("/api/slot-hunts/provider")).json() == {"configured": False}
+    assert (await c.get("/api/slot-hunts/provider")).json()["configured"] is False
 
     provider = FakeProvider()
     slot_hunter.set_provider_factory(lambda org_id: provider)
@@ -150,7 +150,7 @@ async def test_hunt_limits_and_validation(setup, session):
     assert bad.status_code == 400
 
     # текущий слот (через 5 дней, 10:00) уже подходит — задание сразу выполнено без изменений
-    d5 = today + timedelta(days=5)
+    d5 = datetime.fromisoformat(inv["slot_from"].replace("Z", "+00:00")).astimezone(TZ).date()
     r = await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": str(d5), "date_to": str(d5)})
     provider = FakeProvider()
     slot_hunter.set_provider_factory(lambda org_id: provider)

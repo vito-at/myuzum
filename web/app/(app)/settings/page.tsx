@@ -84,6 +84,69 @@ function KeysSection() {
   );
 }
 
+type Cab = { configured: boolean; status?: string; token_hint?: string; account_name?: string | null; expires_at?: string | null; last_check_at?: string | null; last_error?: string | null };
+
+function CabinetSection() {
+  const [cab, setCab] = useState<Cab | null>(null);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = useCallback(() => api<Cab>("/cabinet-session").then(setCab).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError(null); setMsg(null);
+    try { setCab(await api<Cab>("/cabinet-session", { method: "PUT", json: { token } })); setToken(""); setMsg("Токен принят. Робот слотов может работать."); }
+    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  async function remove() {
+    await api("/cabinet-session", { method: "DELETE" }); setMsg(null); await load();
+  }
+  const daysLeft = cab?.expires_at ? Math.floor((new Date(cab.expires_at).getTime() - Date.now()) / 86400000) : null;
+
+  return (
+    <div className="card space-y-3">
+      <h2 className="font-semibold">Доступ робота слотов к кабинету Uzum</h2>
+      <p className="text-sm text-slate-500">
+        Официальный API не умеет менять слоты FBO-поставок, поэтому робот действует от имени входа в кабинет seller.uzum.uz.
+        Лучше входить под отдельным сотрудником с ролью «Менеджер», а не под владельцем. Токен действует около 30 дней, хранится зашифрованным и больше не показывается.
+      </p>
+      {cab?.status && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm">
+          <div>
+            <div className="font-medium">{cab.account_name || "Аккаунт кабинета"} <span className="text-xs text-slate-400">токен {cab.token_hint ? "…" + cab.token_hint : ""}</span></div>
+            <div className="text-xs text-slate-500">
+              Действует до {dt(cab.expires_at)}{daysLeft !== null ? ` (осталось ${Math.max(daysLeft, 0)} дн.)` : ""} · проверен {dt(cab.last_check_at)}
+            </div>
+            {cab.last_error && <div className="mt-1 text-xs text-red-600">{cab.last_error}</div>}
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge tone={cab.status === "ok" ? (daysLeft !== null && daysLeft < 3 ? "amber" : "green") : "red"}>{cab.status === "ok" ? "Работает" : "Истёк — вставьте новый"}</Badge>
+            <button className="btn-danger" onClick={remove}>Удалить</button>
+          </div>
+        </div>
+      )}
+      <details className="text-sm text-slate-600">
+        <summary className="cursor-pointer font-medium text-brand-700">Где взять токен</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li>Откройте seller.uzum.uz в Chrome под сотрудником-роботом.</li>
+          <li>Нажмите Ctrl+Shift+I → вкладка Network → фильтр Fetch/XHR, обновите страницу (F5).</li>
+          <li>Нажмите на любой запрос к api-seller.uzum.uz (например, «shop/» или «invoice»).</li>
+          <li>Справа откройте Headers → Request Headers и найдите строку <b>authorization: Bearer …</b>.</li>
+          <li>Скопируйте значение целиком и вставьте ниже. Никуда больше его не отправляйте.</li>
+        </ol>
+      </details>
+      <form onSubmit={save} className="grid gap-2 sm:grid-cols-[1fr_auto]">
+        <input className="input" type="password" autoComplete="off" placeholder="Bearer eyJ… или сам токен" value={token} onChange={(e) => setToken(e.target.value)} required />
+        <button className="btn-primary" disabled={busy}>{busy ? "Проверяем…" : cab?.status ? "Заменить токен" : "Подключить"}</button>
+      </form>
+      <ErrorBox error={error} />
+      {msg && <Notice tone="ok">{msg}</Notice>}
+    </div>
+  );
+}
+
 function SyncSection() {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [queued, setQueued] = useState(false);
@@ -203,6 +266,7 @@ export default function SettingsPage() {
     <div className="space-y-4">
       <PageTitle title="Настройки" />
       {isOwner && <KeysSection />}
+      {isOwner && <CabinetSection />}
       <SyncSection />
       {isOwner && <UsersSection />}
       <PasswordSection />

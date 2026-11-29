@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/AppShell";
 import { ShopSelect } from "@/components/Filters";
@@ -44,7 +45,7 @@ function windowText(h: Hunt) {
 }
 
 export default function SuppliesPage() {
-  const { filter } = useApp();
+  const { filter, isOwner } = useApp();
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [hunts, setHunts] = useState<Hunt[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
@@ -104,10 +105,11 @@ export default function SuppliesPage() {
 
       {configured === false && (
         <Notice>
-          Робот готов и принимает задания, но <b>подключение к кабинету Uzum ещё не настроено</b>: официальный API не умеет показывать и менять слоты FBO.
-          Пока не подключено, задания ждут и ничего не меняют.
+          Робот принимает задания, но <b>доступ к кабинету Uzum не подключён или токен истёк</b>. Пока его нет, задания ждут и ничего не меняют.{" "}
+          {isOwner ? <Link className="underline" href="/settings">Подключить в «Настройках»</Link> : "Попросите владельца подключить его в «Настройках»."}
         </Notice>
       )}
+      <Notice tone="info">У каждой поставки Uzum разрешает всего несколько изменений даты. Робот переносит поставку <b>один раз</b>, сразу на первый подходящий слот из вашего окна.</Notice>
       <ErrorBox error={error} />
 
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Только незавершённые поставки</label>

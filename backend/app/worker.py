@@ -9,8 +9,9 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ApiKey
-from app.services.slot_hunter import run_active_hunts
+from app.services.slot_hunter import run_active_hunts, set_provider_factory
 from app.sync.service import STEPS_ALL, sync_key
+from app.uzum.cabinet import CabinetProvider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("worker")
@@ -47,6 +48,7 @@ async def hunt_slots() -> None:
 
 
 async def main() -> None:
+    set_provider_factory(lambda org_id: CabinetProvider(org_id))
     tz = get_settings().tz
     sched = AsyncIOScheduler(timezone=tz, job_defaults={"coalesce": True, "max_instances": 1,
                                                         "misfire_grace_time": 300})
