@@ -142,6 +142,8 @@ async def test_full_mvp_flow(owner_client, session, fake):
     p = (await c.get("/api/orders/problems")).json()
     assert [x["order_id"] for x in p["stuck"]] == [7001]
     assert {x["order_id"] for x in p["cancelled"]} == {7200, 7201}
+    c7200 = next(x for x in p["cancelled"] if x["order_id"] == 7200)
+    assert c7200["reason"] == "Покупатель передумал" and c7200["sku_title"] == "ALL-USBC-1M"
     assert p["returns"][0]["order_id"] == 7002 and p["returns"][0]["sale_at"]
     assert [x["order_id"] for x in p["not_issued"]] == [7201]
 

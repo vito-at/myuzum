@@ -108,23 +108,32 @@ async def problems(user: UserDep, session: SessionDep, shop_id: int | None = Non
                           "status": o.status, "reason": reason, "date_created": o.date_created,
                           "accept_until": o.accept_until, "deliver_until": o.deliver_until, "price": o.price})
 
+    # Причину отмены Uzum отдаёт только у заказов FBS/DBS (cancelReason); у FBO её в API нет
+    fbs_cancelled = {(o.shop_id, o.uzum_order_id): o for o in (await session.scalars(select(FbsOrder).where(
+        FbsOrder.shop_id.in_(shop_ids), FbsOrder.date_created >= since,
+        (FbsOrder.status == "CANCELED") | FbsOrder.cancel_reason.is_not(None)))).all()}
+
     cancelled = []
+    seen: set = set()
     for s in (await session.scalars(select(Sale).where(
         Sale.shop_id.in_(shop_ids), Sale.sale_at >= since,
         (Sale.status.in_(["CANCELED", "PARTIALLY_CANCELLED"])) | (Sale.qty_cancelled > 0))
         .order_by(Sale.sale_at.desc()))).all():
+        o = fbs_cancelled.get((s.shop_id, s.uzum_order_id))
+        qty = s.qty if s.status == "CANCELED" else s.qty_cancelled
+        seen.add((s.shop_id, s.uzum_order_id))
         cancelled.append({"order_id": s.uzum_order_id, "shop": names[s.shop_id], "title": s.product_title,
-                          "sku_title": s.sku_title, "status": s.status, "qty": s.qty,
-                          "qty_cancelled": s.qty if s.status == "CANCELED" else s.qty_cancelled,
-                          "amount": s.seller_price * (s.qty if s.status == "CANCELED" else s.qty_cancelled),
-                          "sale_at": s.sale_at})
-    for o in (await session.scalars(select(FbsOrder).where(
-        FbsOrder.shop_id.in_(shop_ids), FbsOrder.status == "CANCELED",
-        FbsOrder.date_created >= since))).all():
-        if not any(c["order_id"] == o.uzum_order_id for c in cancelled):
+                          "sku_title": s.sku_title, "status": s.status, "qty": s.qty, "qty_cancelled": qty,
+                          "amount": s.seller_price * qty, "sale_at": s.sale_at,
+                          "scheme": o.scheme if o else None, "reason": o.cancel_reason if o else None,
+                          "cancelled_at": o.date_cancelled if o else None})
+    for key, o in fbs_cancelled.items():
+        if key not in seen and o.status == "CANCELED":
             cancelled.append({"order_id": o.uzum_order_id, "shop": names[o.shop_id], "title": None,
                               "sku_title": None, "status": "CANCELED", "qty": None, "qty_cancelled": None,
-                              "amount": o.price, "sale_at": o.date_created, "reason": o.cancel_reason})
+                              "amount": o.price, "sale_at": o.date_created, "scheme": o.scheme,
+                              "reason": o.cancel_reason, "cancelled_at": o.date_cancelled})
+    cancelled.sort(key=lambda c: c["sale_at"] or now, reverse=True)
 
     returns = []
     for r, s in (await session.execute(

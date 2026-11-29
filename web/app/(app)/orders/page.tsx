@@ -68,10 +68,12 @@ export default function OrdersPage() {
               ))}</tbody>
             </>)}
             {tab === "cancelled" && (<>
-              <thead><tr><th>Заказ</th><th>Товар</th><th>Статус</th><th>Дата заказа</th><th className="num">Отменено шт.</th><th className="num">Сумма</th></tr></thead>
+              <thead><tr><th>Заказ</th><th>Товар</th><th>Статус</th><th>Причина отмены</th><th>Дата заказа</th><th className="num">Отменено шт.</th><th className="num">Сумма</th></tr></thead>
               <tbody>{rows.map((r, i) => (
-                <tr key={i}><td className="font-medium">{r.order_id}</td><td><Title r={r} />{r.reason && <div className="text-xs text-slate-500">Причина: {r.reason}</div>}</td>
+                <tr key={i}><td className="font-medium">{r.order_id}{r.scheme && <div className="text-xs text-slate-400">{r.scheme}</div>}</td><td><Title r={r} /></td>
                   <td><Badge tone={r.status === "CANCELED" ? "red" : "amber"}>{r.status === "CANCELED" ? "Отменён" : "Частично отменён"}</Badge></td>
+                  <td className="max-w-[16rem] text-sm">{r.reason ? r.reason : <span className="text-xs text-slate-400" title="Uzum отдаёт причину отмены через API только для заказов FBS/DBS">нет в API — смотрите в кабинете Uzum</span>}
+                    {r.cancelled_at && <div className="text-xs text-slate-400">отменён {dt(r.cancelled_at)}</div>}</td>
                   <td>{dt(r.sale_at)}</td><td className="num">{num(r.qty_cancelled)}</td><td className="num">{money(r.amount, false)}</td></tr>
               ))}</tbody>
             </>)}
