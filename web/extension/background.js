@@ -114,17 +114,21 @@ async function tick() {
           info.current_to = cur.timeTo;
         }
       }
+      // склад и его тип берём из кабинета — у разных складов они разные
+      const stockId = own && own.stock && Number.isFinite(own.stock.id) ? own.stock.id : h.stock_id;
+      const pool = own && own.stock && own.stock.poolSource ? own.stock.poolSource : h.pool_source;
       if (info.remaining_updates === 0) {
         await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots: [], ...info });
         continue;
       }
       const res = await cabinet(tab.id, "POST", base + "/get", {
-        invoiceIds: [h.uzum_invoice_id], poolSource: h.pool_source, timeFrom: Date.now(),
+        invoiceIds: [h.uzum_invoice_id], poolSource: pool, timeFrom: Date.now(),
       }, cabinetToken);
       if (!res || !res.ok) {
         const status = res ? res.status : 0;
         if (status === 401 || status === 403) await chrome.storage.session.remove("cabinetToken");
-        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { error: `HTTP ${status} ${res ? res.text : ""}`.trim(), ...info });
+        const sent = `[магазин ${h.uzum_shop_id}, поставка ${h.uzum_invoice_id}, склад ${stockId}, тип ${pool}${own ? "" : ", в списке кабинета не найдена"}]`;
+        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { error: `HTTP ${status} ${res ? res.text : ""} ${sent}`.trim(), ...info });
         continue;
       }
       const slots = ((res.body && res.body.payload && res.body.payload.timeSlots) || [])
@@ -134,7 +138,7 @@ async function tick() {
       if (!decision.book) continue;
 
       const set = await cabinet(tab.id, "POST", base + "/set", {
-        timeFrom: decision.book.timeFrom, invoiceIds: [h.uzum_invoice_id], stockId: h.stock_id, poolSource: h.pool_source,
+        timeFrom: decision.book.timeFrom, invoiceIds: [h.uzum_invoice_id], stockId, poolSource: pool,
       }, cabinetToken);
       const inv = set && set.ok && set.body && Array.isArray(set.body.payload)
         ? set.body.payload.find((i) => i.id === h.uzum_invoice_id) : null;
