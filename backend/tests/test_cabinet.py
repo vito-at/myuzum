@@ -82,14 +82,16 @@ async def test_cabinet_session_and_hunt_via_cabinet(setup, session):  # noqa: F8
 
     with respx.mock(assert_all_called=False) as r:
         r.route(host="test").pass_through()
-        r.post(f"{API}/auth/seller/check_token").mock(side_effect=lambda req: httpx.Response(
-            200, json={"active": True, "exp": 2600000, "sellerId": 61020657, "firstName": "Робот"})
-            if b"token=CABINET-TOKEN-1234567890" in req.content else httpx.Response(401))
+        good = "Bearer CABINET-TOKEN-1234567890"
+        r.get(f"{API}/seller/shop/").mock(side_effect=lambda req: httpx.Response(
+            200, json=[{"id": 31557, "shopTitle": "All Store"}, {"id": 136293, "shopTitle": "Pixelon"}])
+            if req.headers.get("Authorization") == good else httpx.Response(401))
+        r.get(f"{API}/seller/account").mock(return_value=httpx.Response(200, json={"name": "Робот"}))
         bad = await c.put("/api/cabinet-session", json={"token": "Bearer WRONG-TOKEN-1234567890"})
         assert bad.status_code == 400
         ok = await c.put("/api/cabinet-session", json={"token": "Bearer CABINET-TOKEN-1234567890"})
         assert ok.status_code == 200, ok.text
-        assert ok.json()["configured"] and ok.json()["account_name"] == "Робот"
+        assert ok.json()["configured"] and ok.json()["account_name"] == "Робот · All Store, Pixelon"
         cs = await session.scalar(select(CabinetSession))
         assert "CABINET-TOKEN" not in cs.token_encrypted and cs.expires_at
 

@@ -4,7 +4,7 @@
 и могут измениться без предупреждения. Используются только два действия:
   - POST /seller/shop/{shopId}/v2/invoice/time-slot/get  — свободные слоты для поставки
   - POST /seller/shop/{shopId}/v2/invoice/time-slot/set  — перенос поставки на слот
-и проверка токена POST /auth/seller/check_token.
+и проверка токена GET /seller/shop/.
 """
 from __future__ import annotations
 
@@ -59,23 +59,33 @@ class CabinetClient:
     async def __aexit__(self, *exc):
         await self._client.aclose()
 
-    async def _post(self, path: str, **kw) -> dict:
+    async def _request(self, method: str, path: str, **kw):
         try:
-            resp = await self._client.post(path, **kw)
+            resp = await self._client.request(method, path, **kw)
         except httpx.TransportError as e:
             raise CabinetError(f"Сетевая ошибка: {e!r}") from e
         if resp.status_code in (401, 403):
-            raise CabinetAuthError(f"Кабинет отклонил токен ({resp.status_code})")
+            raise CabinetAuthError(f"Кабинет отклонил токен (HTTP {resp.status_code})")
         if resp.status_code >= 400:
             raise CabinetError(f"Кабинет Uzum {resp.status_code}: {resp.text[:300]}")
         return resp.json() if resp.content else {}
 
+    async def _post(self, path: str, **kw) -> dict:
+        return await self._request("POST", path, **kw)
+
     async def check_token(self) -> dict:
-        """Проверка токена. В ответе: sellerId, firstName, exp (секунд до истечения), active."""
-        data = await self._post("/auth/seller/check_token", data={"token": self._token})
-        if not data.get("active", True):
-            raise CabinetAuthError("Токен кабинета неактивен")
-        return data
+        """Проверка токена обычным запросом кабинета: GET /seller/shop/ (список магазинов).
+        /auth/seller/check_token не подходит — он требует служебную Basic-авторизацию сайта."""
+        shops = await self._request("GET", "/seller/shop/")
+        if not isinstance(shops, list):
+            raise CabinetError("Кабинет вернул неожиданный ответ на список магазинов")
+        info: dict = {"shops": [{"id": s.get("id"), "title": s.get("shopTitle")} for s in shops]}
+        try:
+            account = await self._request("GET", "/seller/account")
+            info["firstName"] = (account or {}).get("name")
+        except CabinetError:
+            pass
+        return info
 
     async def get_slots(self, uzum_shop_id: int, uzum_invoice_id: int, pool_source: str) -> list[Slot]:
         data = await self._post(f"/seller/shop/{uzum_shop_id}/v2/invoice/time-slot/get", json={

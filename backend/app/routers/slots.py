@@ -1,5 +1,5 @@
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, field_validator
@@ -109,8 +109,12 @@ async def put_cabinet(body: CabinetIn, owner: OwnerDep, session: SessionDep):
         c = CabinetSession(org_id=owner.org_id, token_encrypted="")
         session.add(c)
     c.token_encrypted, c.token_hint = encrypt_secret(token), token[-4:]
-    c.account_name, c.seller_id = check.get("firstName"), check.get("sellerId")
-    c.status, c.last_error, c.last_check_at, c.expires_at = "ok", None, now, token_expiry(check, now)
+    shops = ", ".join(x["title"] or str(x["id"]) for x in check.get("shops", []))
+    c.account_name = " · ".join(x for x in (check.get("firstName"), shops) if x) or None
+    c.seller_id = check.get("sellerId")
+    # срок жизни токена кабинет не сообщает; по наблюдению ≈30 дней — показываем как ориентир
+    c.status, c.last_error, c.last_check_at = "ok", None, now
+    c.expires_at = token_expiry(check, now) or now + timedelta(days=30)
     await session.commit()
     return cabinet_out(c)
 
