@@ -336,6 +336,7 @@ class SlotHunt(Base):
     checks: Mapped[int] = mapped_column(Integer, default=0)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
+    error_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # одинаковых ошибок подряд
     booked_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     booked_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

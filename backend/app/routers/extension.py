@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import OwnerDep, SessionDep
-from app.models import ExtensionClient, FboInvoice, Shop, SlotHunt
+from app.models import ExtensionClient, FboInvoice, Shop, SlotHunt, SlotHuntEvent
 from app.services.slot_hunter import (
     Slot,
     pick_slot,
@@ -31,6 +31,7 @@ router = APIRouter(prefix="/api", tags=["extension"])
 
 ONLINE_SECONDS = 120
 POLL_SECONDS = 30
+ERROR_STREAK_PAUSE = 20  # ≈10 минут одинаковых ошибок кабинета → пауза задания
 
 
 def _hash(key: str) -> str:
@@ -161,6 +162,10 @@ class SlotIn(BaseModel):
 class SlotsIn(BaseModel):
     slots: list[SlotIn] = []
     error: str | None = None
+    # данные поставки прямо из кабинета (точнее официального API)
+    remaining_updates: int | None = None
+    current_from: int | None = None
+    current_to: int | None = None
 
 
 @router.post("/ext/hunts/{hunt_id}/slots")
@@ -170,16 +175,30 @@ async def ext_slots(hunt_id: int, body: SlotsIn, ext: ExtDep, session: SessionDe
     if hunt.status != "active":
         await session.commit()
         return {"book": None}
+    inv = await session.get(FboInvoice, hunt.invoice_id)
+    if inv is not None:
+        if body.remaining_updates is not None:
+            inv.remaining_updates = body.remaining_updates
+        if body.current_from and body.current_to:
+            inv.slot_from, inv.slot_to = _from_ms(body.current_from), _from_ms(body.current_to)
     inv = await precheck(session, hunt)
     if inv is None:
         await session.commit()
         return {"book": None}
     if body.error:
+        msg = f"Кабинет: {body.error}"[:1000]
         hunt.checks += 1
         hunt.last_checked_at = datetime.now(UTC)
-        hunt.last_error = f"Кабинет: {body.error}"[:1000]
+        hunt.error_streak = hunt.error_streak + 1 if hunt.last_error == msg else 1
+        hunt.last_error = msg
+        if hunt.error_streak >= ERROR_STREAK_PAUSE:
+            hunt.status = "paused"
+            hunt.status_reason = ("Кабинет Uzum раз за разом отклоняет запрос слотов. Проверьте поставку в кабинете "
+                                  "(не закончились ли изменения даты) и нажмите «Возобновить».")
+            session.add(SlotHuntEvent(hunt_id=hunt.id, kind="paused", message=f"{hunt.status_reason} Ошибка: {msg}"))
         await session.commit()
         return {"book": None}
+    hunt.error_streak = 0
     slots = [Slot(_from_ms(s.timeFrom), _from_ms(s.timeTo)) for s in body.slots]
     chosen = pick_slot(session, hunt, inv, slots)
     await session.commit()

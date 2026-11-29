@@ -101,3 +101,41 @@ async def test_extension_flow(setup, session):  # noqa: F811
     h3o = await session.get(SlotHunt, h3["id"])
     await session.refresh(h3o)
     assert h3o.status == "active" and "вне выбранного окна" in h3o.last_error
+
+
+async def test_cabinet_limits_and_error_streak(setup, session):  # noqa: F811
+    c, fake = setup
+    key = (await c.post("/api/extension/key")).json()["key"]
+    H = {"X-Extension-Key": key}
+    inv = (await c.get("/api/fbo/invoices")).json()[0]
+    today = datetime.now(TZ).date()
+    d = str(today + timedelta(days=2))
+
+    # кабинет говорит: изменений не осталось (официальный API показывал 3) → задание закрыто
+    h1 = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": d, "date_to": d})).json()
+    r = await c.post(f"/api/ext/hunts/{h1['id']}/slots", headers=H, json={"slots": [], "remaining_updates": 0})
+    assert r.json() == {"book": None}
+    h = await session.get(SlotHunt, h1["id"])
+    await session.refresh(h)
+    assert h.status == "failed" and "лимит" in h.status_reason
+    fi = await session.get(FboInvoice, inv["id"])
+    await session.refresh(fi)
+    assert fi.remaining_updates == 0
+
+    # одна и та же ошибка 20 раз подряд → пауза; «Возобновить» сбрасывает счётчик
+    fi.remaining_updates = 2
+    await session.commit()
+    h2 = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": d, "date_to": d})).json()
+    err = 'HTTP 400 {"code":"validation-failed-001"}'
+    for _ in range(19):
+        await c.post(f"/api/ext/hunts/{h2['id']}/slots", headers=H, json={"error": err})
+    h = await session.get(SlotHunt, h2["id"])
+    await session.refresh(h)
+    assert h.status == "active" and h.error_streak == 19
+    await c.post(f"/api/ext/hunts/{h2['id']}/slots", headers=H, json={"error": err})
+    await session.refresh(h)
+    assert h.status == "paused" and "отклоняет" in h.status_reason
+    assert (await c.get("/api/ext/hunts", headers=H)).json()["hunts"] == []
+    assert (await c.patch(f"/api/slot-hunts/{h2['id']}", json={"status": "active"})).status_code == 200
+    await session.refresh(h)
+    assert h.status == "active" and h.error_streak == 0

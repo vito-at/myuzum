@@ -102,19 +102,35 @@ async function tick() {
     const { hunts } = await server(cfg, "/api/ext/hunts");
     for (const h of hunts) {
       const base = `/seller/shop/${h.uzum_shop_id}/v2/invoice/time-slot`;
+      // Поставка глазами кабинета: сколько изменений даты осталось и текущий слот
+      const info = {};
+      const list = await cabinet(tab.id, "GET", `/seller/shop/${h.uzum_shop_id}/invoice?page=0&size=50`, null, cabinetToken);
+      const own = list && list.ok && Array.isArray(list.body) ? list.body.find((i) => i.id === h.uzum_invoice_id) : null;
+      if (own) {
+        if (Number.isInteger(own.remainingAmountOfUpdates)) info.remaining_updates = own.remainingAmountOfUpdates;
+        const cur = own.timeSlotReservation;
+        if (cur && cur.status === "RESERVED" && Number.isFinite(cur.timeFrom)) {
+          info.current_from = cur.timeFrom;
+          info.current_to = cur.timeTo;
+        }
+      }
+      if (info.remaining_updates === 0) {
+        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots: [], ...info });
+        continue;
+      }
       const res = await cabinet(tab.id, "POST", base + "/get", {
         invoiceIds: [h.uzum_invoice_id], poolSource: h.pool_source, timeFrom: Date.now(),
       }, cabinetToken);
       if (!res || !res.ok) {
         const status = res ? res.status : 0;
         if (status === 401 || status === 403) await chrome.storage.session.remove("cabinetToken");
-        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { error: `HTTP ${status} ${res ? res.text : ""}`.trim() });
+        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { error: `HTTP ${status} ${res ? res.text : ""}`.trim(), ...info });
         continue;
       }
       const slots = ((res.body && res.body.payload && res.body.payload.timeSlots) || [])
         .filter((s) => Number.isFinite(s.timeFrom) && Number.isFinite(s.timeTo))
         .map((s) => ({ timeFrom: s.timeFrom, timeTo: s.timeTo }));
-      const decision = await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots });
+      const decision = await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots, ...info });
       if (!decision.book) continue;
 
       const set = await cabinet(tab.id, "POST", base + "/set", {

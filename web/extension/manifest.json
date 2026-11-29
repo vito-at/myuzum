@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pixelon — робот слотов Uzum",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ловит и бронирует тайм-слоты FBO-поставок Uzum по заданиям из системы Pixelon. Работает в открытой вкладке кабинета продавца.",
   "permissions": ["storage", "alarms", "webRequest", "scripting", "notifications"],
   "host_permissions": [

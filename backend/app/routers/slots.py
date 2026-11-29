@@ -122,6 +122,8 @@ async def patch_hunt(hunt_id: int, body: HuntPatch, user: UserDep, session: Sess
     if body.status not in allowed.get(h.status, set()):
         raise HTTPException(400, "Нельзя изменить статус этого задания")
     h.status = body.status
+    if body.status == "active":
+        h.error_streak, h.status_reason = 0, None
     labels = {"paused": "Пауза", "active": "Возобновлено", "cancelled": "Отменено"}
     session.add(SlotHuntEvent(hunt_id=h.id, kind=body.status, message=labels[body.status]))
     await session.commit()
