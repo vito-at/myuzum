@@ -23,6 +23,7 @@ services:
     environment: &backend_env
       DATABASE_URL: postgresql+asyncpg://myuzum:${POSTGRES_PASSWORD}@db:5432/myuzum
       TZ: Asia/Tashkent
+      GIT_COMMIT: ${GIT_COMMIT:-unknown}
     depends_on:
       db: { condition: service_healthy }
     healthcheck:

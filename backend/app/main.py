@@ -1,4 +1,5 @@
 import logging
+import os
 
 from fastapi import FastAPI
 
@@ -13,4 +14,4 @@ for r in (auth.router, shops.router, reports.router, costs.router, slots.router,
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True}
+    return {"ok": True, "version": os.environ.get("GIT_COMMIT", "dev")}
