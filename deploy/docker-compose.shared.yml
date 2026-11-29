@@ -1,6 +1,7 @@
-# Запуск на сервере, где уже работают другие сайты (CRM, Orient Visa) и порты 80/443 заняты.
-# Свой Caddy не поднимаем: интерфейс доступен только локально на 127.0.0.1:3100,
-# а наружу его отдаёт уже существующий nginx/Caddy (см. deploy/nginx-myuzum.conf).
+# Запуск на общем сервере, где уже работают другие сайты (CRM, Orient Visa) и порты 80/443 заняты
+# их Caddy (контейнер crm-caddy-1). Свой Caddy не поднимаем: интерфейс подключается к общей
+# docker-сети этого Caddy (по умолчанию orient-edge) под именем myuzum-web, а в его Caddyfile
+# добавляется блок:   uzum.example.uz { reverse_proxy myuzum-web:3000 }
 #
 #   docker compose -f docker-compose.yml -f deploy/docker-compose.shared.yml up -d --build
 services:
@@ -9,4 +10,13 @@ services:
 
   web:
     ports:
-      - "127.0.0.1:3100:3000"
+      - "127.0.0.1:3100:3000"   # для проверки с самого сервера: curl http://127.0.0.1:3100
+    networks:
+      default: {}
+      edge:
+        aliases: [myuzum-web]
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:-orient-edge}
