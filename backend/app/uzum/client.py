@@ -233,3 +233,14 @@ class UzumClient:
             if len(items) < size:
                 return
             page += 1
+
+    async def iter_fbo_invoices(self, shop_id: int, size: int = 50) -> AsyncIterator[dict]:
+        """GET /v1/shop/{shopId}/invoice — накладные FBO-поставок (с забронированным тайм-слотом)."""
+        page = 0
+        while True:
+            items = _payload(await self.get(f"/v1/shop/{shop_id}/invoice", {"page": page, "size": size})) or []
+            for it in items:
+                yield it
+            if len(items) < size:
+                return
+            page += 1

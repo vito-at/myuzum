@@ -69,6 +69,15 @@ class FakeUzum:
             {"id": 53, "shopId": 1002, "name": "Хранение", "source": "STORAGE", "paymentPrice": 7000, "amount": 1,
              "status": "REFUNDED", "type": "OUTCOME", "dateService": (now - timedelta(days=2)).isoformat()},
         ]
+        d5 = (now + timedelta(days=5)).replace(hour=5, minute=0, second=0, microsecond=0)  # 10:00 Ташкент
+        self.fbo_invoices = {1001: [
+            {"id": 3001, "invoiceNumber": 555001, "status": "CREATED",
+             "invoiceStatus": {"value": "CREATED", "text": "Создана"}, "remainingAmountOfUpdates": 3,
+             "totalToStock": 120, "totalAccepted": 0, "dateCreated": (now - timedelta(days=1)).isoformat(),
+             "stock": {"id": 1, "title": "Склад Ташкент", "address": "г. Ташкент"},
+             "timeSlotReservation": {"id": 9, "status": "RESERVED", "timeFrom": d5.isoformat(),
+                                     "timeTo": (d5 + timedelta(hours=1)).isoformat()}},
+        ]}
         self.calls: list[httpx.Request] = []
 
     def install(self, router):
@@ -78,6 +87,7 @@ class FakeUzum:
         router.get(f"{BASE}/v2/fbs/orders").mock(side_effect=self._orders)
         router.get(f"{BASE}/v1/finance/orders").mock(side_effect=self._finance)
         router.get(f"{BASE}/v1/finance/expenses").mock(side_effect=self._expenses)
+        router.get(url__regex=rf"{BASE}/v1/shop/\d+/invoice(\?|$)").mock(side_effect=self._fbo_invoices)
 
     def _check(self, request):
         self.calls.append(request)
@@ -133,3 +143,10 @@ class FakeUzum:
         page = int(request.url.params["page"])
         items = [e for e in self.expenses if e["shopId"] in ids] if page == 0 else []
         return httpx.Response(200, json=wrap({"payments": items}))
+
+    def _fbo_invoices(self, request):
+        if r := self._check(request):
+            return r
+        shop_id = int(request.url.path.split("/")[-2])
+        page = int(request.url.params["page"])
+        return httpx.Response(200, json=self.fbo_invoices.get(shop_id, []) if page == 0 else [])

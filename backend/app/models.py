@@ -290,3 +290,62 @@ class SyncRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = _now_col()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- FBO-поставки и охота за слотами ----------
+
+
+class FboInvoice(Base):
+    """Накладная FBO-поставки из GET /v1/shop/{shopId}/invoice (только чтение, официальный API)."""
+
+    __tablename__ = "fbo_invoices"
+    __table_args__ = (UniqueConstraint("shop_id", "uzum_invoice_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id", ondelete="CASCADE"), index=True)
+    uzum_invoice_id: Mapped[int] = mapped_column(BigInteger)
+    invoice_number: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str | None] = mapped_column(String(60))
+    status_text: Mapped[str | None] = mapped_column(Text)
+    stock_title: Mapped[str | None] = mapped_column(Text)
+    stock_address: Mapped[str | None] = mapped_column(Text)
+    slot_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    slot_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    slot_status: Mapped[str | None] = mapped_column(String(20))  # RESERVED | CANCELED
+    remaining_updates: Mapped[int | None] = mapped_column(Integer)  # сколько раз ещё можно менять
+    total_to_stock: Mapped[int | None] = mapped_column(Integer)
+    total_accepted: Mapped[int | None] = mapped_column(Integer)
+    date_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    raw: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = _now_col()
+
+
+class SlotHunt(Base):
+    """Задание: перенести поставку на слот в нужном окне дат/времени, как только он появится."""
+
+    __tablename__ = "slot_hunts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("fbo_invoices.id", ondelete="CASCADE"), index=True)
+    date_from: Mapped[date] = mapped_column(Date)
+    date_to: Mapped[date] = mapped_column(Date)
+    time_from: Mapped[str | None] = mapped_column(String(5))  # "09:00" по Ташкенту
+    time_to: Mapped[str | None] = mapped_column(String(5))  # "14:00"
+    # active | paused | done | failed | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    status_reason: Mapped[str | None] = mapped_column(Text)
+    checks: Mapped[int] = mapped_column(Integer, default=0)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    booked_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    booked_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _now_col()
+
+
+class SlotHuntEvent(Base):
+    __tablename__ = "slot_hunt_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hunt_id: Mapped[int] = mapped_column(ForeignKey("slot_hunts.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # created | slot_seen | booked | error | done | ...
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now_col()

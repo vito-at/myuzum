@@ -9,7 +9,7 @@ type Key = { id: number; title: string; token_hint: string; status: string; last
 type Run = { id: number; entity: string; shop: string | null; status: string; rows: number; error: string | null; started_at: string; finished_at: string | null };
 type U = { id: number; login: string; full_name: string; role: string; is_active: boolean };
 
-const ENTITY: Record<string, string> = { shops: "Магазины", products: "Товары", stocks: "Остатки FBS", fbs_orders: "Заказы FBS", finance: "Продажи (финансы)", expenses: "Расходы" };
+const ENTITY: Record<string, string> = { shops: "Магазины", products: "Товары", stocks: "Остатки FBS", fbs_orders: "Заказы FBS", finance: "Продажи (финансы)", expenses: "Расходы", fbo_invoices: "FBO-поставки" };
 
 function KeysSection() {
   const { reloadShops, shops } = useApp();

@@ -31,6 +31,7 @@ const NAV = [
   { href: "/stock", label: "Остатки", icon: "📦" },
   { href: "/batches", label: "Партии", icon: "🧾", owner: true },
   { href: "/orders", label: "Заказы", icon: "⚠️" },
+  { href: "/supplies", label: "Поставки", icon: "🚚" },
   { href: "/expenses", label: "Расходы", icon: "💸" },
   { href: "/settings", label: "Настройки", icon: "⚙️" },
 ];

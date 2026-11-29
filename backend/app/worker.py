@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ApiKey
+from app.services.slot_hunter import run_active_hunts
 from app.sync.service import STEPS_ALL, sync_key
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -39,6 +40,12 @@ async def run_for_all_keys(steps: tuple[str, ...], full: bool = False, only_requ
             await sync_key(session, key, steps, full=full)
 
 
+async def hunt_slots() -> None:
+    """Проверка свободных слотов FBO по активным заданиям."""
+    async with SessionLocal() as session:
+        await run_active_hunts(session)
+
+
 async def main() -> None:
     tz = get_settings().tz
     sched = AsyncIOScheduler(timezone=tz, job_defaults={"coalesce": True, "max_instances": 1,
@@ -49,6 +56,9 @@ async def main() -> None:
     sched.add_job(run_for_all_keys, "interval", minutes=30, args=[("products", "finance")], id="finance")
     sched.add_job(run_for_all_keys, "interval", minutes=60, args=[("shops", "expenses")], id="expenses")
     sched.add_job(run_for_all_keys, "cron", hour=3, minute=15, args=[STEPS_ALL, True], id="nightly_full")
+    sched.add_job(run_for_all_keys, "interval", minutes=15, args=[("fbo_invoices",)], id="fbo_invoices")
+    sched.add_job(hunt_slots, "interval", seconds=get_settings().slot_hunt_interval_seconds, id="slot_hunt",
+                  jitter=5)
     sched.start()
     log.info("worker started")
     await asyncio.Event().wait()

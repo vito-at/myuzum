@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     sync_finance_full_days: int = 90
     sync_expenses_days: int = 60
 
+    # Как часто проверять слоты FBO (сек). Слишком часто — риск блокировки кабинета.
+    slot_hunt_interval_seconds: int = 25
+
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)

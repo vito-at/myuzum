@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import (
     ApiKey,
+    FboInvoice,
     FbsOrder,
     Product,
     Sale,
@@ -341,9 +342,34 @@ async def snapshot_stocks(session: AsyncSession, shop_ids: list[int], day: date)
     return len(skus)
 
 
+async def sync_fbo_invoices(session: AsyncSession, shop: Shop, client: UzumClient) -> int:
+    rows = 0
+    async for inv in client.iter_fbo_invoices(shop.uzum_shop_id):
+        res = inv.get("timeSlotReservation") or {}
+        stock = inv.get("stock") or {}
+        st = inv.get("invoiceStatus") or {}
+        values = dict(
+            shop_id=shop.id, uzum_invoice_id=inv["id"], invoice_number=inv.get("invoiceNumber"),
+            status=st.get("value") or inv.get("status"), status_text=st.get("text"),
+            stock_title=stock.get("title"), stock_address=stock.get("address"),
+            slot_from=parse_dt(res.get("timeFrom")), slot_to=parse_dt(res.get("timeTo")),
+            slot_status=res.get("status"), remaining_updates=inv.get("remainingAmountOfUpdates"),
+            total_to_stock=inv.get("totalToStock"), total_accepted=inv.get("totalAccepted"),
+            date_created=parse_dt(inv.get("dateCreated")), raw=inv,
+        )
+        stmt = insert(FboInvoice).values(**values)
+        update = {k: stmt.excluded[k] for k in values if k not in ("shop_id", "uzum_invoice_id")}
+        update["updated_at"] = func.now()
+        await session.execute(stmt.on_conflict_do_update(
+            index_elements=[FboInvoice.shop_id, FboInvoice.uzum_invoice_id], set_=update))
+        rows += 1
+    await session.flush()
+    return rows
+
+
 # ------------------------------------------------------------------ orchestration
 
-STEPS_ALL = ("shops", "products", "stocks", "fbs_orders", "finance", "expenses")
+STEPS_ALL = ("shops", "products", "stocks", "fbs_orders", "finance", "expenses", "fbo_invoices")
 
 
 async def _run_step(session: AsyncSession, key: ApiKey, entity: str,
@@ -397,6 +423,11 @@ async def sync_key(session: AsyncSession, key: ApiKey, steps: tuple[str, ...] = 
         if "expenses" in steps:
             await _run_step(session, key, "expenses",
                             lambda: sync_expenses(session, key, shops, client, s.sync_expenses_days))
+
+        if "fbo_invoices" in steps:
+            for shop in shops:
+                await _run_step(session, key, "fbo_invoices",
+                                lambda sh=shop: sync_fbo_invoices(session, sh, client), shop_id=shop.id)
 
         shop_ids = [sh.id for sh in shops]
         if shop_ids:
