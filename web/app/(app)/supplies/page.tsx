@@ -49,6 +49,7 @@ export default function SuppliesPage() {
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [hunts, setHunts] = useState<Hunt[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [robotMsg, setRobotMsg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<Invoice | null>(null);
   const [form, setForm] = useState({ date_from: "", date_to: "", time_from: "", time_to: "" });
@@ -61,9 +62,9 @@ export default function SuppliesPage() {
       const [inv, h, p] = await Promise.all([
         api<Invoice[]>(`/fbo/invoices${qs({ shop_id: filter.shopId })}`),
         api<Hunt[]>("/slot-hunts"),
-        api<{ configured: boolean }>("/slot-hunts/provider"),
+        api<{ configured: boolean; message: string }>("/slot-hunts/provider"),
       ]);
-      setInvoices(inv); setHunts(h); setConfigured(p.configured);
+      setInvoices(inv); setHunts(h); setConfigured(p.configured); setRobotMsg(p.message);
     } catch (e) { setError((e as Error).message); }
   }, [filter.shopId]);
 
@@ -105,10 +106,11 @@ export default function SuppliesPage() {
 
       {configured === false && (
         <Notice>
-          Робот принимает задания, но <b>доступ к кабинету Uzum не подключён или токен истёк</b>. Пока его нет, задания ждут и ничего не меняют.{" "}
-          {isOwner ? <Link className="underline" href="/settings">Подключить в «Настройках»</Link> : "Попросите владельца подключить его в «Настройках»."}
+          <b>Робот слотов сейчас не работает:</b> {robotMsg}. Задания сохранены и запустятся, как только робот будет на связи.{" "}
+          {isOwner ? <Link className="underline" href="/settings">Установка и ключ — в «Настройках»</Link> : null}
         </Notice>
       )}
+      {configured === true && <Notice tone="ok">Робот слотов на связи: проверяет слоты каждые 30 секунд.</Notice>}
       <Notice tone="info">У каждой поставки Uzum разрешает всего несколько изменений даты. Робот переносит поставку <b>один раз</b>, сразу на первый подходящий слот из вашего окна.</Notice>
       <ErrorBox error={error} />
 
@@ -177,7 +179,7 @@ export default function SuppliesPage() {
       <Modal open={!!target} onClose={() => setTarget(null)} title={`Ловить слот — поставка №${target?.invoice_number ?? ""}`}>
         {target && (
           <div className="space-y-3">
-            <p className="text-sm text-slate-600">Сейчас: <b>{slotText(target.slot_from, target.slot_to)}</b>. Робот будет проверять свободные слоты каждые ~25 секунд и перенесёт поставку на <b>самый ранний</b> подходящий слот.</p>
+            <p className="text-sm text-slate-600">Сейчас: <b>{slotText(target.slot_from, target.slot_to)}</b>. Робот будет проверять свободные слоты каждые ~30 секунд и перенесёт поставку на <b>самый ранний</b> подходящий слот.</p>
             <div className="grid grid-cols-2 gap-3">
               <div><label className="label">Дата с</label><input type="date" className="input" value={form.date_from} min={todayTashkent()} onChange={(e) => setForm({ ...form, date_from: e.target.value })} /></div>
               <div><label className="label">Дата по</label><input type="date" className="input" value={form.date_to} min={form.date_from} onChange={(e) => setForm({ ...form, date_to: e.target.value })} /></div>

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Робот слотов Uzum — настройки</title>
+<style>
+  body { font: 14px/1.5 system-ui, "Segoe UI", sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; color: #1e293b; }
+  h1 { font-size: 20px; color: #4338ca; }
+  label { display: block; font-weight: 600; margin-top: 14px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; margin-top: 4px; }
+  button { margin-top: 16px; font: inherit; border: 1px solid #4f46e5; background: #4f46e5; color: #fff; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+  #msg { margin-top: 12px; padding: 8px 10px; border-radius: 8px; display: none; }
+  .ok { background: #ecfdf5; color: #047857; } .err { background: #fef2f2; color: #b91c1c; }
+  ol { padding-left: 20px; } .muted { color: #64748b; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>Робот слотов Uzum</h1>
+  <ol>
+    <li>На сайте Pixelon откройте «Настройки» → «Робот слотов» и нажмите «Создать ключ».</li>
+    <li>Вставьте ключ ниже и нажмите «Сохранить и проверить».</li>
+    <li>Откройте seller.uzum.uz в этом Chrome (лучше под сотрудником-роботом) и не закрывайте вкладку.</li>
+  </ol>
+  <label for="server">Адрес системы Pixelon</label>
+  <input id="server" placeholder="https://uzum.orienttravel.uz">
+  <label for="key">Ключ расширения</label>
+  <input id="key" type="password" placeholder="pxl_…" autocomplete="off">
+  <button id="save">Сохранить и проверить</button>
+  <div id="msg"></div>
+  <p class="muted">Расширение обращается только к seller.uzum.uz / api-seller.uzum.uz и к вашей системе Pixelon. Пароли от кабинета не нужны и не сохраняются.</p>
+  <script src="options.js"></script>
+</body>
+</html>

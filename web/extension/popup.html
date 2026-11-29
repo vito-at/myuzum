@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px/1.45 system-ui, "Segoe UI", sans-serif; width: 290px; margin: 0; padding: 14px; color: #1e293b; }
+  h1 { font-size: 14px; margin: 0 0 8px; color: #4338ca; }
+  .st { padding: 8px 10px; border-radius: 8px; background: #eef2ff; margin-bottom: 8px; }
+  .st.error { background: #fef2f2; color: #b91c1c; }
+  .muted { color: #64748b; font-size: 12px; }
+  button { font: inherit; border: 1px solid #4f46e5; background: #4f46e5; color: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  a { color: #4f46e5; }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <h1>Робот слотов Uzum</h1>
+  <div id="st" class="st">Загрузка…</div>
+  <div class="muted" id="meta"></div>
+  <div class="row">
+    <button id="run">Проверить сейчас</button>
+    <a href="#" id="opts">Настройки</a>
+  </div>
+  <p class="muted">Задания создаются на сайте Pixelon → «Поставки». Держите открытой вкладку seller.uzum.uz.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

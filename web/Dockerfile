@@ -11,6 +11,8 @@ ARG BACKEND_URL=http://api:8000
 ENV BACKEND_URL=$BACKEND_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+# Расширение Chrome «робот слотов» — отдаётся как /pixelon-slot-robot.zip
+RUN apk add --no-cache zip && cd extension && zip -qr ../public/pixelon-slot-robot.zip .
 RUN npm run build
 
 FROM node:22-alpine

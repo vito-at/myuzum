@@ -1,14 +1,12 @@
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
-from app.deps import OwnerDep, SessionDep, UserDep
-from app.models import CabinetSession, FboInvoice, Shop, SlotHunt, SlotHuntEvent
-from app.security import encrypt_secret
-from app.uzum.cabinet import CabinetAuthError, CabinetClient, CabinetError, token_expiry
+from app.deps import SessionDep, UserDep
+from app.models import FboInvoice, Shop, SlotHunt, SlotHuntEvent
 
 router = APIRouter(prefix="/api", tags=["slots"])
 
@@ -65,67 +63,10 @@ class HuntIn(BaseModel):
         return v
 
 
-def cabinet_out(c: CabinetSession | None) -> dict:
-    if c is None:
-        return {"configured": False}
-    return {"configured": c.status == "ok", "status": c.status, "token_hint": c.token_hint,
-            "account_name": c.account_name, "expires_at": c.expires_at, "last_check_at": c.last_check_at,
-            "last_error": c.last_error}
-
-
 @router.get("/slot-hunts/provider")
 async def provider_status(user: UserDep, session: SessionDep):
-    c = await session.scalar(select(CabinetSession).where(CabinetSession.org_id == user.org_id))
-    out = cabinet_out(c)
-    return {"configured": out["configured"], "status": out.get("status"), "expires_at": out.get("expires_at")}
-
-
-@router.get("/cabinet-session")
-async def get_cabinet(owner: OwnerDep, session: SessionDep):
-    return cabinet_out(await session.scalar(select(CabinetSession).where(CabinetSession.org_id == owner.org_id)))
-
-
-class CabinetIn(BaseModel):
-    token: str
-
-
-@router.put("/cabinet-session")
-async def put_cabinet(body: CabinetIn, owner: OwnerDep, session: SessionDep):
-    token = body.token.strip()
-    if token.lower().startswith("bearer "):
-        token = token[7:].strip()
-    if len(token) < 20:
-        raise HTTPException(400, "Это не похоже на токен кабинета")
-    try:
-        async with CabinetClient(token) as c:
-            check = await c.check_token()
-    except CabinetAuthError as e:
-        raise HTTPException(400, "Кабинет Uzum не принял токен: он неверный или уже истёк") from e
-    except CabinetError as e:
-        raise HTTPException(502, f"Кабинет Uzum недоступен: {e}") from e
-    now = datetime.now(UTC)
-    c = await session.scalar(select(CabinetSession).where(CabinetSession.org_id == owner.org_id))
-    if c is None:
-        c = CabinetSession(org_id=owner.org_id, token_encrypted="")
-        session.add(c)
-    c.token_encrypted, c.token_hint = encrypt_secret(token), token[-4:]
-    shops = ", ".join(x["title"] or str(x["id"]) for x in check.get("shops", []))
-    c.account_name = " · ".join(x for x in (check.get("firstName"), shops) if x) or None
-    c.seller_id = check.get("sellerId")
-    # срок жизни токена кабинет не сообщает; по наблюдению ≈30 дней — показываем как ориентир
-    c.status, c.last_error, c.last_check_at = "ok", None, now
-    c.expires_at = token_expiry(check, now) or now + timedelta(days=30)
-    await session.commit()
-    return cabinet_out(c)
-
-
-@router.delete("/cabinet-session")
-async def delete_cabinet(owner: OwnerDep, session: SessionDep):
-    c = await session.scalar(select(CabinetSession).where(CabinetSession.org_id == owner.org_id))
-    if c:
-        await session.delete(c)
-        await session.commit()
-    return {"ok": True}
+    from app.routers.extension import extension_state
+    return await extension_state(session, user.org_id)
 
 
 @router.get("/slot-hunts")

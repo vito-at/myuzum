@@ -351,18 +351,17 @@ class SlotHuntEvent(Base):
     created_at: Mapped[datetime] = _now_col()
 
 
-class CabinetSession(Base):
-    """Токен кабинета продавца (seller.uzum.uz) для робота слотов. Хранится зашифрованным."""
+class ExtensionClient(Base):
+    """Расширение Chrome «робот слотов» на компьютере продавца. Ключ хранится только в виде хеша."""
 
-    __tablename__ = "cabinet_sessions"
+    __tablename__ = "extension_clients"
     id: Mapped[int] = mapped_column(primary_key=True)
     org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
-    token_encrypted: Mapped[str] = mapped_column(Text)
-    token_hint: Mapped[str] = mapped_column(String(20), default="")
-    account_name: Mapped[str | None] = mapped_column(Text)
-    seller_id: Mapped[int | None] = mapped_column(BigInteger)
-    status: Mapped[str] = mapped_column(String(20), default="ok")  # ok | expired | error
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_error: Mapped[str | None] = mapped_column(Text)
-    updated_at: Mapped[datetime] = _now_col()
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    key_hint: Mapped[str] = mapped_column(String(12), default="")
+    version: Mapped[str | None] = mapped_column(String(20))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_ok: Mapped[bool] = mapped_column(Boolean, default=False)  # расширение видит вход в кабинет
+    tab_open: Mapped[bool] = mapped_column(Boolean, default=False)  # открыта вкладка seller.uzum.uz
+    message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now_col()

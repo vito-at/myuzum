@@ -1,0 +1,103 @@
+"""API расширения Chrome «робот слотов»: ключ, задания, слоты, подтверждение переноса."""
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from app.models import ExtensionClient, FboInvoice, SlotHunt, SlotHuntEvent
+from tests.test_slot_hunter import setup  # noqa: F401 — фикстура
+
+TZ = ZoneInfo("Asia/Tashkent")
+
+
+def ms(d, hh):
+    return int(datetime(d.year, d.month, d.day, hh, tzinfo=TZ).timestamp() * 1000)
+
+
+async def test_extension_flow(setup, session):  # noqa: F811
+    c, fake = setup
+    assert (await c.get("/api/slot-hunts/provider")).json()["configured"] is False
+
+    key = (await c.post("/api/extension/key")).json()["key"]
+    assert key.startswith("pxl_")
+    ext = await session.scalar(select(ExtensionClient))
+    assert key not in ext.key_hash  # хранится только хеш
+
+    H = {"X-Extension-Key": key}
+    assert (await c.post("/api/ext/heartbeat", json={}, headers={"X-Extension-Key": "wrong"})).status_code == 401
+    r = await c.post("/api/ext/heartbeat", json={"version": "0.1.0", "token_ok": True, "tab_open": False}, headers=H)
+    assert r.status_code == 200
+    st = (await c.get("/api/slot-hunts/provider")).json()
+    assert st["online"] and not st["configured"] and "вкладку" in st["message"]
+    await c.post("/api/ext/heartbeat", json={"token_ok": True, "tab_open": True}, headers=H)
+    assert (await c.get("/api/slot-hunts/provider")).json()["configured"] is True
+
+    inv = (await c.get("/api/fbo/invoices")).json()[0]
+    today = datetime.now(TZ).date()
+    target = today + timedelta(days=2)
+    hunt = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": str(target),
+                                                  "date_to": str(target)})).json()
+
+    tasks = (await c.get("/api/ext/hunts", headers=H)).json()["hunts"]
+    assert tasks == [{"hunt_id": hunt["id"], "uzum_shop_id": 1001, "uzum_invoice_id": 3001,
+                      "invoice_number": 555001, "stock_id": 1, "pool_source": "FULLFILMENT"}]
+
+    # слотов в окне нет
+    other = today + timedelta(days=4)
+    r = await c.post(f"/api/ext/hunts/{hunt['id']}/slots", headers=H,
+                     json={"slots": [{"timeFrom": ms(other, 9), "timeTo": ms(other, 21)}]})
+    assert r.json() == {"book": None}
+    # ошибка кабинета
+    r = await c.post(f"/api/ext/hunts/{hunt['id']}/slots", headers=H, json={"error": "HTTP 401"})
+    assert r.json() == {"book": None}
+    h = await session.get(SlotHunt, hunt["id"])
+    await session.refresh(h)
+    assert h.checks == 2 and "401" in h.last_error
+
+    # слот появился → сервер говорит, куда переносить
+    r = await c.post(f"/api/ext/hunts/{hunt['id']}/slots", headers=H,
+                     json={"slots": [{"timeFrom": ms(other, 9), "timeTo": ms(other, 21)},
+                                     {"timeFrom": ms(target, 9), "timeTo": ms(target, 21)}]})
+    assert r.json() == {"book": {"timeFrom": ms(target, 9), "timeTo": ms(target, 21)}}
+
+    # слот успели занять
+    await c.post(f"/api/ext/hunts/{hunt['id']}/result", headers=H, json={"ok": False, "error": "seller-order-23"})
+    await session.refresh(h)
+    assert h.status == "active" and "seller-order-23" in h.last_error
+
+    # повтор — перенос подтверждён
+    await c.post(f"/api/ext/hunts/{hunt['id']}/result", headers=H,
+                 json={"ok": True, "timeFrom": ms(target, 9), "timeTo": ms(target, 21)})
+    await session.refresh(h)
+    assert h.status == "done" and "перенесена" in h.status_reason
+    fi = await session.get(FboInvoice, inv["id"])
+    await session.refresh(fi)
+    assert fi.remaining_updates == 2 and int(fi.slot_from.timestamp() * 1000) == ms(target, 9)
+    kinds = [e.kind for e in (await session.scalars(select(SlotHuntEvent).where(
+        SlotHuntEvent.hunt_id == hunt["id"]).order_by(SlotHuntEvent.id))).all()]
+    assert kinds == ["created", "slot_seen", "error", "booked"]
+    assert (await c.get("/api/ext/hunts", headers=H)).json()["hunts"] == []
+
+    # чужое задание недоступно; лимит изменений закрывает задание
+    assert (await c.post("/api/ext/hunts/999/slots", headers=H, json={"slots": []})).status_code == 404
+    fi.remaining_updates = 1
+    await session.commit()
+    h2 = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": str(other),
+                                                "date_to": str(other)})).json()
+    fi.remaining_updates = 0
+    await session.commit()
+    assert (await c.get("/api/ext/hunts", headers=H)).json()["hunts"] == []
+    h2o = await session.get(SlotHunt, h2["id"])
+    await session.refresh(h2o)
+    assert h2o.status == "failed" and "лимит" in h2o.status_reason
+
+    # слот вне окна от кабинета не засчитывается
+    fi.remaining_updates = 3
+    await session.commit()
+    h3 = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": str(other),
+                                                "date_to": str(other)})).json()
+    await c.post(f"/api/ext/hunts/{h3['id']}/result", headers=H,
+                 json={"ok": True, "timeFrom": ms(target, 9), "timeTo": ms(target, 21)})
+    h3o = await session.get(SlotHunt, h3["id"])
+    await session.refresh(h3o)
+    assert h3o.status == "active" and "вне выбранного окна" in h3o.last_error

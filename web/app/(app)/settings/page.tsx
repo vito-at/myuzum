@@ -84,65 +84,66 @@ function KeysSection() {
   );
 }
 
-type Cab = { configured: boolean; status?: string; token_hint?: string; account_name?: string | null; expires_at?: string | null; last_check_at?: string | null; last_error?: string | null };
+type Ext = { exists: boolean; online: boolean; configured: boolean; key_hint?: string; version?: string | null; last_seen_at?: string | null; message: string };
 
-function CabinetSection() {
-  const [cab, setCab] = useState<Cab | null>(null);
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
+function ExtensionSection() {
+  const [ext, setExt] = useState<Ext | null>(null);
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const load = useCallback(() => api<Cab>("/cabinet-session").then(setCab).catch((e) => setError(e.message)), []);
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(() => api<Ext>("/extension").then(setExt).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true); setError(null); setMsg(null);
-    try { setCab(await api<Cab>("/cabinet-session", { method: "PUT", json: { token } })); setToken(""); setMsg("Токен принят. Робот слотов может работать."); }
-    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  async function createKey() {
+    if (ext?.exists && !newKey) {
+      const ok = window.confirm("Создать новый ключ? Старый перестанет работать — его нужно будет заменить в расширении.");
+      if (!ok) return;
+    }
+    setError(null); setCopied(false);
+    try { setNewKey((await api<{ key: string }>("/extension/key", { method: "POST" })).key); await load(); }
+    catch (e) { setError((e as Error).message); }
   }
-  async function remove() {
-    await api("/cabinet-session", { method: "DELETE" }); setMsg(null); await load();
+  async function copy() {
+    if (!newKey) return;
+    try { await navigator.clipboard.writeText(newKey); setCopied(true); } catch { setCopied(false); }
   }
-  const daysLeft = cab?.expires_at ? Math.floor((new Date(cab.expires_at).getTime() - Date.now()) / 86400000) : null;
 
   return (
     <div className="card space-y-3">
-      <h2 className="font-semibold">Доступ робота слотов к кабинету Uzum</h2>
+      <h2 className="font-semibold">Робот слотов — расширение Chrome</h2>
       <p className="text-sm text-slate-500">
-        Официальный API не умеет менять слоты FBO-поставок, поэтому робот действует от имени входа в кабинет seller.uzum.uz.
-        Лучше входить под отдельным сотрудником с ролью «Менеджер», а не под владельцем. Токен действует около 30 дней, хранится зашифрованным и больше не показывается.
+        Кабинет Uzum не пускает запросы с серверов, поэтому слоты FBO ловит расширение в вашем Chrome — от имени вашего обычного входа в кабинет.
+        Пока компьютер включён и открыта вкладка seller.uzum.uz, робот проверяет слоты каждые 30 секунд.
       </p>
-      {cab?.status && (
+      {ext && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm">
           <div>
-            <div className="font-medium">{cab.account_name || "Аккаунт кабинета"} <span className="text-xs text-slate-400">токен {cab.token_hint ? "…" + cab.token_hint : ""}</span></div>
-            <div className="text-xs text-slate-500">
-              Действует до {dt(cab.expires_at)}{daysLeft !== null ? ` (осталось ${Math.max(daysLeft, 0)} дн.)` : ""} · проверен {dt(cab.last_check_at)}
-            </div>
-            {cab.last_error && <div className="mt-1 text-xs text-red-600">{cab.last_error}</div>}
+            <div className="font-medium">{ext.exists ? `Ключ …${ext.key_hint}` : "Ключ ещё не создан"}{ext.version ? <span className="text-xs text-slate-400"> · версия {ext.version}</span> : null}</div>
+            <div className="text-xs text-slate-500">{ext.exists ? `Последняя связь: ${dt(ext.last_seen_at)}` : "Создайте ключ и вставьте его в расширение"}</div>
           </div>
-          <div className="flex items-center gap-2">
-            <Badge tone={cab.status === "ok" ? (daysLeft !== null && daysLeft < 3 ? "amber" : "green") : "red"}>{cab.status === "ok" ? "Работает" : "Истёк — вставьте новый"}</Badge>
-            <button className="btn-danger" onClick={remove}>Удалить</button>
+          <Badge tone={ext.configured ? "green" : ext.online ? "amber" : "red"}>{ext.message}</Badge>
+        </div>
+      )}
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
+        <li><a className="text-brand-700 underline" href="/pixelon-slot-robot.zip">Скачайте расширение</a> и распакуйте архив в отдельную папку (например, Документы\pixelon-robot).</li>
+        <li>В Chrome откройте адрес <code>chrome://extensions</code>, справа вверху включите <b>«Режим разработчика»</b>.</li>
+        <li>Нажмите <b>«Загрузить распакованное»</b> и выберите распакованную папку.</li>
+        <li>Нажмите кнопку ниже, скопируйте ключ и вставьте его в открывшиеся настройки расширения.</li>
+        <li>Откройте seller.uzum.uz (лучше под сотрудником-роботом) и не закрывайте вкладку.</li>
+      </ol>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" onClick={createKey}>{ext?.exists ? "Создать новый ключ" : "Создать ключ"}</button>
+      </div>
+      {newKey && (
+        <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+          <div>Ключ показан <b>один раз</b>. Вставьте его в настройки расширения и никому не отправляйте.</div>
+          <div className="flex flex-wrap gap-2">
+            <input className="input font-mono" readOnly value={newKey} onFocus={(e) => e.currentTarget.select()} />
+            <button className="btn-ghost" onClick={copy}>{copied ? "Скопировано" : "Скопировать"}</button>
           </div>
         </div>
       )}
-      <details className="text-sm text-slate-600">
-        <summary className="cursor-pointer font-medium text-brand-700">Где взять токен</summary>
-        <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>Откройте seller.uzum.uz в Chrome под сотрудником-роботом.</li>
-          <li>Нажмите Ctrl+Shift+I → вкладка Network → фильтр Fetch/XHR, обновите страницу (F5).</li>
-          <li>Нажмите на любой запрос к api-seller.uzum.uz (например, «shop/» или «invoice»).</li>
-          <li>Справа откройте Headers → Request Headers и найдите строку <b>authorization: Bearer …</b>.</li>
-          <li>Скопируйте значение целиком и вставьте ниже. Никуда больше его не отправляйте.</li>
-        </ol>
-      </details>
-      <form onSubmit={save} className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <input className="input" type="password" autoComplete="off" placeholder="Bearer eyJ… или сам токен" value={token} onChange={(e) => setToken(e.target.value)} required />
-        <button className="btn-primary" disabled={busy}>{busy ? "Проверяем…" : cab?.status ? "Заменить токен" : "Подключить"}</button>
-      </form>
       <ErrorBox error={error} />
-      {msg && <Notice tone="ok">{msg}</Notice>}
     </div>
   );
 }
@@ -266,7 +267,7 @@ export default function SettingsPage() {
     <div className="space-y-4">
       <PageTitle title="Настройки" />
       {isOwner && <KeysSection />}
-      {isOwner && <CabinetSection />}
+      {isOwner && <ExtensionSection />}
       <SyncSection />
       {isOwner && <UsersSection />}
       <PasswordSection />

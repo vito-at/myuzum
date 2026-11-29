@@ -104,67 +104,103 @@ def _fmt(dt: datetime) -> str:
     return dt.astimezone(get_settings().tz).strftime("%d.%m.%Y %H:%M")
 
 
-async def run_hunt(session: AsyncSession, hunt: SlotHunt, provider: CabinetSlotProvider,
-                   now: datetime | None = None) -> None:
+async def precheck(session: AsyncSession, hunt: SlotHunt, now: datetime | None = None) -> FboInvoice | None:
+    """Проверки до поиска слотов. Возвращает поставку, если охоту нужно продолжать, иначе закрывает задание."""
     now = now or datetime.now(UTC)
     today: date = now.astimezone(get_settings().tz).date()
     inv = await session.get(FboInvoice, hunt.invoice_id)
-
     if inv is None:
         hunt.status, hunt.status_reason = "failed", "Поставка не найдена"
-        return
+        return None
     if hunt.date_to < today:
         hunt.status, hunt.status_reason = "failed", "Окно дат уже прошло, подходящий слот не появился"
         _event(session, hunt, "failed", hunt.status_reason)
-        return
+        return None
     if inv.remaining_updates is not None and inv.remaining_updates <= 0:
         hunt.status = "failed"
         hunt.status_reason = "Uzum больше не разрешает менять эту поставку (лимит изменений исчерпан)"
         _event(session, hunt, "failed", hunt.status_reason)
-        return
+        return None
     if inv.slot_from and inv.slot_to and slot_matches(Slot(inv.slot_from, inv.slot_to), hunt):
         hunt.status, hunt.status_reason = "done", f"Текущий слот уже подходит: {_fmt(inv.slot_from)}"
         hunt.booked_from, hunt.booked_to = inv.slot_from, inv.slot_to
         _event(session, hunt, "done", hunt.status_reason)
-        return
+        return None
+    return inv
 
+
+def pick_slot(session: AsyncSession, hunt: SlotHunt, inv: FboInvoice, slots: list[Slot],
+              now: datetime | None = None) -> Slot | None:
+    """Учесть проверку и выбрать слот для переноса (самый ранний подходящий)."""
     hunt.checks += 1
-    hunt.last_checked_at = now
+    hunt.last_checked_at = now or datetime.now(UTC)
+    hunt.last_error = None
+    chosen = choose_slot(slots, hunt, (inv.slot_from, inv.slot_to))
+    if chosen is not None:
+        end_hhmm = f"{chosen.end.astimezone(get_settings().tz):%H:%M}"
+        _event(session, hunt, "slot_seen", f"Появился слот {_fmt(chosen.start)}–{end_hhmm}, переношу поставку")
+    return chosen
+
+
+def record_change_failed(session: AsyncSession, hunt: SlotHunt, message: str) -> None:
+    """Перенос не удался (слот успели занять и т.п.) — охота продолжается."""
+    hunt.last_error = f"Не удалось перенести: {message}"[:1000]
+    _event(session, hunt, "error", hunt.last_error)
+
+
+def record_booked(session: AsyncSession, hunt: SlotHunt, inv: FboInvoice, slot: Slot,
+                  remaining_updates: int | None = None) -> None:
+    old = _fmt(inv.slot_from) if inv.slot_from else "—"
+    inv.slot_from, inv.slot_to, inv.slot_status = slot.start, slot.end, "RESERVED"
+    if remaining_updates is not None:
+        inv.remaining_updates = remaining_updates
+    elif inv.remaining_updates is not None:
+        inv.remaining_updates -= 1
+    hunt.status = "done"
+    hunt.booked_from, hunt.booked_to = slot.start, slot.end
+    number = inv.invoice_number or inv.uzum_invoice_id
+    hunt.status_reason = f"Поставка №{number} перенесена: {old} → {_fmt(slot.start)}"
+    _event(session, hunt, "booked", hunt.status_reason)
+
+
+async def run_hunt(session: AsyncSession, hunt: SlotHunt, provider: CabinetSlotProvider,
+                   now: datetime | None = None) -> None:
+    inv = await precheck(session, hunt, now)
+    if inv is None:
+        return
     try:
         slots = await provider.list_slots(inv)
     except ProviderNotReady as e:
+        hunt.checks += 1
+        hunt.last_checked_at = now or datetime.now(UTC)
         hunt.last_error = str(e)
         return
     except Exception as e:  # noqa: BLE001
         msg = f"Ошибка получения слотов: {type(e).__name__}: {e}"[:1000]
         if hunt.last_error != msg:
             _event(session, hunt, "error", msg)
+        hunt.checks += 1
+        hunt.last_checked_at = now or datetime.now(UTC)
         hunt.last_error = msg
         return
-    hunt.last_error = None
 
-    chosen = choose_slot(slots, hunt, (inv.slot_from, inv.slot_to))
+    chosen = pick_slot(session, hunt, inv, slots, now)
     if chosen is None:
         return
-
-    end_hhmm = f"{chosen.end.astimezone(get_settings().tz):%H:%M}"
-    _event(session, hunt, "slot_seen", f"Появился слот {_fmt(chosen.start)}–{end_hhmm}, переношу поставку")
     try:
         await provider.change_slot(inv, chosen)
     except Exception as e:  # noqa: BLE001 — слот мог успеть занять кто-то другой, продолжаем охоту
-        hunt.last_error = f"Не удалось перенести: {type(e).__name__}: {e}"[:1000]
-        _event(session, hunt, "error", hunt.last_error)
+        record_change_failed(session, hunt, f"{type(e).__name__}: {e}")
         return
+    record_booked(session, hunt, inv, chosen)
 
-    old = _fmt(inv.slot_from) if inv.slot_from else "—"
-    inv.slot_from, inv.slot_to, inv.slot_status = chosen.start, chosen.end, "RESERVED"
-    if inv.remaining_updates is not None:
-        inv.remaining_updates -= 1
-    hunt.status = "done"
-    hunt.booked_from, hunt.booked_to = chosen.start, chosen.end
-    number = inv.invoice_number or inv.uzum_invoice_id
-    hunt.status_reason = f"Поставка №{number} перенесена: {old} → {_fmt(chosen.start)}"
-    _event(session, hunt, "booked", hunt.status_reason)
+
+async def expire_hunts(session: AsyncSession) -> None:
+    """Серверная часть без доступа к кабинету: закрыть задания с прошедшим окном или исчерпанным лимитом."""
+    hunts = (await session.scalars(select(SlotHunt).where(SlotHunt.status == "active"))).all()
+    for hunt in hunts:
+        await precheck(session, hunt)
+    await session.commit()
 
 
 async def run_active_hunts(session: AsyncSession) -> int:
