@@ -67,3 +67,23 @@ docker compose exec api python -m app.cli create-owner --org "Pixelon" --login a
 | Восстановление | `gunzip -c backups/ФАЙЛ.sql.gz \| docker compose exec -T db psql -U myuzum myuzum` |
 
 Бэкапы лучше дополнительно копировать с сервера, например раз в неделю скачивать на свой компьютер через `scp`.
+
+## Вариант: общий сервер (где уже работают CRM и другие сайты)
+Порты 80/443 там уже заняты, поэтому собственный Caddy не запускаем. Интерфейс слушает только `127.0.0.1:3100`,
+а наружу его отдаёт существующий nginx (или Caddy). База данных отдельная, в своём контейнере, и с базами CRM не пересекается.
+
+1. Шаги 3–4 выше: установка Docker, если его ещё нет, клон в `/opt/myuzum` и `.env`. Для HTTPS: `COOKIE_SECURE=true`, а `DOMAIN` оставить пустым.
+2. Запуск:
+```bash
+cd /opt/myuzum && docker compose -f docker-compose.yml -f deploy/docker-compose.shared.yml up -d --build
+```
+3. Поддомен: A-запись `uzum.ваш-домен` на IP сервера. Затем скопируйте `deploy/nginx-myuzum.conf` в `/etc/nginx/sites-available/`, впишите свой поддомен и подключите конфиг:
+```bash
+sudo ln -s /etc/nginx/sites-available/nginx-myuzum.conf /etc/nginx/sites-enabled/ && sudo nginx -t && sudo systemctl reload nginx
+```
+```bash
+sudo certbot --nginx -d uzum.ваш-домен
+```
+4. Шаг 6 выше: создать владельца.
+
+Если порт 3100 занят, замените его в `deploy/docker-compose.shared.yml` и в конфиге nginx.
