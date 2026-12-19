@@ -114,7 +114,7 @@ async def test_cabinet_limits_and_error_streak(setup, session):  # noqa: F811
     # кабинет говорит: изменений не осталось (официальный API показывал 3) → задание закрыто
     h1 = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": d, "date_to": d})).json()
     r = await c.post(f"/api/ext/hunts/{h1['id']}/slots", headers=H, json={"slots": [], "remaining_updates": 0})
-    assert r.json() == {"book": None}
+    assert r.json() == {"book": None, "closed": True}
     h = await session.get(SlotHunt, h1["id"])
     await session.refresh(h)
     assert h.status == "failed" and "лимит" in h.status_reason
@@ -122,20 +122,38 @@ async def test_cabinet_limits_and_error_streak(setup, session):  # noqa: F811
     await session.refresh(fi)
     assert fi.remaining_updates == 0
 
-    # одна и та же ошибка 20 раз подряд → пауза; «Возобновить» сбрасывает счётчик
+    # одна и та же ошибка 60 раз подряд (≈10 минут) → пауза; «Возобновить» сбрасывает счётчик
     fi.remaining_updates = 2
     await session.commit()
     h2 = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": d, "date_to": d})).json()
     err = 'HTTP 400 {"code":"validation-failed-001"}'
-    for _ in range(19):
+    for _ in range(59):
         await c.post(f"/api/ext/hunts/{h2['id']}/slots", headers=H, json={"error": err})
     h = await session.get(SlotHunt, h2["id"])
     await session.refresh(h)
-    assert h.status == "active" and h.error_streak == 19
-    await c.post(f"/api/ext/hunts/{h2['id']}/slots", headers=H, json={"error": err})
+    assert h.status == "active" and h.error_streak == 59
+    r = await c.post(f"/api/ext/hunts/{h2['id']}/slots", headers=H, json={"error": err})
+    assert r.json() == {"book": None, "closed": True}
     await session.refresh(h)
     assert h.status == "paused" and "отклоняет" in h.status_reason
     assert (await c.get("/api/ext/hunts", headers=H)).json()["hunts"] == []
     assert (await c.patch(f"/api/slot-hunts/{h2['id']}", json={"status": "active"})).status_code == 200
     await session.refresh(h)
     assert h.status == "active" and h.error_streak == 0
+
+
+async def test_learned_formats(setup, session):  # noqa: F811
+    c, fake = setup
+    key = (await c.post("/api/extension/key")).json()["key"]
+    H = {"X-Extension-Key": key}
+    body = {"invoiceIds": [4223141], "poolSource": "FULLFILMENT", "timeFrom": 1795984519834, "stockId": 77}
+    r = await c.post("/api/ext/learned", headers=H, json={"shop_id": 136293, "kind": "get",
+                                                         "path": "/seller/shop/136293/v2/invoice/time-slot/get",
+                                                         "body": body})
+    assert r.status_code == 200
+    st = (await c.get("/api/extension")).json()
+    assert st["learned"]["136293|get"]["body"] == body
+    bad = await c.post("/api/ext/learned", headers=H, json={"shop_id": 1, "kind": "x", "path": "/other", "body": {}})
+    assert bad.status_code == 400
+    tasks = (await c.get("/api/ext/hunts", headers=H)).json()
+    assert tasks["fast_poll_seconds"] == 10

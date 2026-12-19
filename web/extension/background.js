@@ -1,10 +1,16 @@
 // Pixelon — робот слотов Uzum (фоновая часть).
-// Раз в 30 секунд: берёт задания с сервера Pixelon, через открытую вкладку seller.uzum.uz смотрит свободные
-// слоты FBO-поставки и, если сервер выбрал слот, переносит поставку и сообщает результат.
+// Берёт задания с сервера Pixelon, через открытую вкладку seller.uzum.uz смотрит свободные слоты FBO-поставки
+// и, если сервер выбрал слот, переносит поставку и сообщает результат.
+//
+// Формат запросов слотов у разных складов разный, поэтому робот «учится у кабинета»: когда вы сами открываете
+// смену даты поставки, расширение видит запрос, который отправляет сайт, и дальше отправляет такой же.
 
 const VERSION = chrome.runtime.getManifest().version;
 const DEFAULT_SERVER = "https://uzum.orienttravel.uz";
 const CABINET_TAB = "https://seller.uzum.uz/*";
+const API = "https://api-seller.uzum.uz/api";
+const TICK_SECONDS = 30; // будильник Chrome — не чаще раза в 30 секунд
+const DEFAULT_FAST_POLL = 10; // внутри одного прохода проверяем слоты каждые ~10 секунд
 
 // --- вход в кабинет: берём токен из запросов, которые сам кабинет отправляет в API
 chrome.webRequest.onSendHeaders.addListener(
@@ -15,16 +21,58 @@ chrome.webRequest.onSendHeaders.addListener(
       chrome.storage.session.set({ cabinetToken: h.value, tokenSeenAt: Date.now() });
     }
   },
-  { urls: ["https://api-seller.uzum.uz/api/*"] },
+  { urls: [API + "/*"] },
   ["requestHeaders", "extraHeaders"],
 );
 
-function schedule() {
-  chrome.alarms.create("tick", { periodInMinutes: 0.5 });
+// --- обучение: запоминаем, как сам кабинет запрашивает и меняет слоты
+const ownRequests = new Map(); // наши собственные запросы не путаем с запросами сайта
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (d) => {
+    if (d.method !== "POST" || !/\/time-slot\/(get|set)(\?|$)/.test(d.url)) return;
+    const n = ownRequests.get(d.url) || 0;
+    if (n > 0) {
+      ownRequests.set(d.url, n - 1);
+      return;
+    }
+    const raw = d.requestBody && d.requestBody.raw && d.requestBody.raw[0] && d.requestBody.raw[0].bytes;
+    if (!raw) return;
+    let body;
+    try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return; }
+    learn(d.url, body);
+  },
+  { urls: [API + "/seller/*"] },
+  ["requestBody"],
+);
+
+async function learn(url, body) {
+  const path = url.replace(API, "").split("?")[0];
+  const m = path.match(/\/shop\/(\d+)\/.*time-slot\/(get|set)$/);
+  if (!m) return;
+  const [, shopId, kind] = m;
+  const entry = { path, body, at: Date.now() };
+  const { learned = {} } = await chrome.storage.local.get("learned");
+  learned[`${shopId}|${kind}`] = entry;
+  for (const id of Array.isArray(body.invoiceIds) ? body.invoiceIds : []) learned[`${shopId}|${kind}|${id}`] = entry;
+  await chrome.storage.local.set({ learned });
+  try {
+    const cfg = await config();
+    if (cfg.extKey) await server(cfg, "/api/ext/learned", { shop_id: Number(shopId), kind, path, body });
+  } catch {}
 }
-chrome.runtime.onInstalled.addListener(() => {
+
+function template(learned, shopId, kind, invoiceId) {
+  return learned[`${shopId}|${kind}|${invoiceId}`] || learned[`${shopId}|${kind}`] || null;
+}
+
+// --- расписание
+function schedule() {
+  chrome.alarms.create("tick", { periodInMinutes: TICK_SECONDS / 60 });
+}
+chrome.runtime.onInstalled.addListener((d) => {
   schedule();
-  chrome.runtime.openOptionsPage();
+  if (d.reason === "install") chrome.runtime.openOptionsPage();
 });
 chrome.runtime.onStartup.addListener(schedule);
 chrome.alarms.onAlarm.addListener((a) => a.name === "tick" && tick());
@@ -52,6 +100,8 @@ async function server(cfg, path, body) {
 }
 
 async function cabinet(tabId, method, path, body, token) {
+  const url = API + path;
+  if (method === "POST") ownRequests.set(url, (ownRequests.get(url) || 0) + 1);
   const msg = { type: "cabinetFetch", method, path, body, token };
   try {
     return await chrome.tabs.sendMessage(tabId, msg);
@@ -75,11 +125,96 @@ function notify(title, message) {
   chrome.notifications.create({ type: "basic", iconUrl: "icon128.png", title, message, priority: 2 });
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Поставка глазами кабинета: сколько изменений даты осталось, текущий слот и склад
+async function cabinetInvoice(tabId, h, token) {
+  const list = await cabinet(tabId, "GET", `/seller/shop/${h.uzum_shop_id}/invoice?page=0&size=50`, null, token);
+  const own = list && list.ok && Array.isArray(list.body) ? list.body.find((i) => i.id === h.uzum_invoice_id) : null;
+  const info = {};
+  if (own) {
+    if (Number.isInteger(own.remainingAmountOfUpdates)) info.remaining_updates = own.remainingAmountOfUpdates;
+    const cur = own.timeSlotReservation;
+    if (cur && cur.status === "RESERVED" && Number.isFinite(cur.timeFrom)) {
+      info.current_from = cur.timeFrom;
+      info.current_to = cur.timeTo;
+    }
+  }
+  return {
+    info,
+    found: !!own,
+    stockId: own && own.stock && Number.isFinite(own.stock.id) ? own.stock.id : h.stock_id,
+    pool: own && own.stock && own.stock.poolSource ? own.stock.poolSource : h.pool_source,
+  };
+}
+
+// Одна проверка одного задания. Возвращает true, если задание больше проверять не нужно.
+async function checkHunt(cfg, tabId, token, h, inv, learned) {
+  const tGet = template(learned, h.uzum_shop_id, "get", h.uzum_invoice_id);
+  const getPath = tGet ? tGet.path : `/seller/shop/${h.uzum_shop_id}/v2/invoice/time-slot/get`;
+  const getBody = tGet
+    ? { ...tGet.body, invoiceIds: [h.uzum_invoice_id], ...("timeFrom" in tGet.body ? { timeFrom: Date.now() } : {}) }
+    : { invoiceIds: [h.uzum_invoice_id], poolSource: inv.pool, timeFrom: Date.now() };
+
+  const res = await cabinet(tabId, "POST", getPath, getBody, token);
+  if (!res || !res.ok) {
+    const status = res ? res.status : 0;
+    if (status === 401 || status === 403) await chrome.storage.session.remove("cabinetToken");
+    const hint = status === 400 && !tGet
+      ? " Откройте в кабинете смену даты у этой поставки один раз — робот перенимет формат запроса."
+      : "";
+    const sent = ` [запрос: ${JSON.stringify(getBody)}${inv.found ? "" : "; поставка не найдена в списке кабинета"}]`;
+    await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`,
+      { error: `HTTP ${status} ${res ? res.text : ""}${sent}${hint}`.trim(), ...inv.info });
+    return false;
+  }
+  const payload = res.body && res.body.payload;
+  const raw = Array.isArray(payload) ? payload : (payload && payload.timeSlots) || [];
+  const slots = raw
+    .filter((s) => s && Number.isFinite(s.timeFrom) && Number.isFinite(s.timeTo))
+    .map((s) => ({ timeFrom: s.timeFrom, timeTo: s.timeTo }));
+  const decision = await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots, ...inv.info });
+  if (decision.closed) return true;
+  if (!decision.book) return false;
+
+  // формат переноса: перенятый у кабинета для этой поставки, для магазина или стандартный
+  const tSetOwn = learned[`${h.uzum_shop_id}|set|${h.uzum_invoice_id}`];
+  const tSet = tSetOwn || learned[`${h.uzum_shop_id}|set`] || null;
+  const setPath = tSet ? tSet.path : getPath.replace(/\/get$/, "/set");
+  let setBody;
+  if (tSet) {
+    setBody = { ...tSet.body, invoiceIds: [h.uzum_invoice_id], timeFrom: decision.book.timeFrom };
+    if ("timeTo" in tSet.body) setBody.timeTo = decision.book.timeTo;
+    if ("stockId" in tSet.body && !tSetOwn) setBody.stockId = inv.stockId; // склад этой поставки, а не чужой
+  } else {
+    // формата переноса ещё не видели: берём перенятый формат поиска (те же поля склада/пула) + выбранный слот и склад
+    const base = tGet ? { ...tGet.body } : { poolSource: inv.pool };
+    setBody = { ...base, timeFrom: decision.book.timeFrom, invoiceIds: [h.uzum_invoice_id], stockId: inv.stockId };
+  }
+
+  const set = await cabinet(tabId, "POST", setPath, setBody, token);
+  const list = set && set.ok && set.body && Array.isArray(set.body.payload) ? set.body.payload : [];
+  const own = list.find((i) => i.id === h.uzum_invoice_id);
+  const r = own && own.timeSlotReservation;
+  if (r && r.timeFrom === decision.book.timeFrom) {
+    await server(cfg, `/api/ext/hunts/${h.hunt_id}/result`, { ok: true, timeFrom: r.timeFrom, timeTo: r.timeTo });
+    const when = new Date(r.timeFrom).toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", dateStyle: "short", timeStyle: "short" });
+    notify("Поставка перенесена", `Поставка №${h.invoice_number || h.uzum_invoice_id} → ${when}`);
+    return true;
+  }
+  const err = set && !set.ok
+    ? `HTTP ${set.status} ${set.text} [запрос: ${JSON.stringify(setBody)}]`
+    : "кабинет не подтвердил перенос";
+  await server(cfg, `/api/ext/hunts/${h.hunt_id}/result`, { ok: false, error: err });
+  return false;
+}
+
 let running = false;
 
 async function tick() {
   if (running) return;
   running = true;
+  const started = Date.now();
   try {
     const cfg = await config();
     if (!cfg.extKey) {
@@ -99,60 +234,33 @@ async function tick() {
       return;
     }
 
-    const { hunts } = await server(cfg, "/api/ext/hunts");
-    for (const h of hunts) {
-      const base = `/seller/shop/${h.uzum_shop_id}/v2/invoice/time-slot`;
-      // Поставка глазами кабинета: сколько изменений даты осталось и текущий слот
-      const info = {};
-      const list = await cabinet(tab.id, "GET", `/seller/shop/${h.uzum_shop_id}/invoice?page=0&size=50`, null, cabinetToken);
-      const own = list && list.ok && Array.isArray(list.body) ? list.body.find((i) => i.id === h.uzum_invoice_id) : null;
-      if (own) {
-        if (Number.isInteger(own.remainingAmountOfUpdates)) info.remaining_updates = own.remainingAmountOfUpdates;
-        const cur = own.timeSlotReservation;
-        if (cur && cur.status === "RESERVED" && Number.isFinite(cur.timeFrom)) {
-          info.current_from = cur.timeFrom;
-          info.current_to = cur.timeTo;
-        }
-      }
-      // склад и его тип берём из кабинета — у разных складов они разные
-      const stockId = own && own.stock && Number.isFinite(own.stock.id) ? own.stock.id : h.stock_id;
-      const pool = own && own.stock && own.stock.poolSource ? own.stock.poolSource : h.pool_source;
-      if (info.remaining_updates === 0) {
-        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots: [], ...info });
-        continue;
-      }
-      const res = await cabinet(tab.id, "POST", base + "/get", {
-        invoiceIds: [h.uzum_invoice_id], poolSource: pool, timeFrom: Date.now(),
-      }, cabinetToken);
-      if (!res || !res.ok) {
-        const status = res ? res.status : 0;
-        if (status === 401 || status === 403) await chrome.storage.session.remove("cabinetToken");
-        const sent = `[магазин ${h.uzum_shop_id}, поставка ${h.uzum_invoice_id}, склад ${stockId}, тип ${pool}${own ? "" : ", в списке кабинета не найдена"}]`;
-        await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { error: `HTTP ${status} ${res ? res.text : ""} ${sent}`.trim(), ...info });
-        continue;
-      }
-      const slots = ((res.body && res.body.payload && res.body.payload.timeSlots) || [])
-        .filter((s) => Number.isFinite(s.timeFrom) && Number.isFinite(s.timeTo))
-        .map((s) => ({ timeFrom: s.timeFrom, timeTo: s.timeTo }));
-      const decision = await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots, ...info });
-      if (!decision.book) continue;
-
-      const set = await cabinet(tab.id, "POST", base + "/set", {
-        timeFrom: decision.book.timeFrom, invoiceIds: [h.uzum_invoice_id], stockId, poolSource: pool,
-      }, cabinetToken);
-      const inv = set && set.ok && set.body && Array.isArray(set.body.payload)
-        ? set.body.payload.find((i) => i.id === h.uzum_invoice_id) : null;
-      const r = inv && inv.timeSlotReservation;
-      if (r && r.timeFrom === decision.book.timeFrom) {
-        await server(cfg, `/api/ext/hunts/${h.hunt_id}/result`, { ok: true, timeFrom: r.timeFrom, timeTo: r.timeTo });
-        const when = new Date(r.timeFrom).toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", dateStyle: "short", timeStyle: "short" });
-        notify("Поставка перенесена", `Поставка №${h.invoice_number || h.uzum_invoice_id} → ${when}`);
-      } else {
-        const err = set && !set.ok ? `HTTP ${set.status} ${set.text}` : "кабинет не подтвердил перенос";
-        await server(cfg, `/api/ext/hunts/${h.hunt_id}/result`, { ok: false, error: err });
-      }
+    const resp = await server(cfg, "/api/ext/hunts");
+    const fast = Math.max(5, resp.fast_poll_seconds || DEFAULT_FAST_POLL) * 1000;
+    let active = resp.hunts;
+    const invoices = new Map();
+    for (const h of active) {
+      const inv = await cabinetInvoice(tab.id, h, cabinetToken);
+      invoices.set(h.hunt_id, inv);
     }
-    await setStatus({ level: "ok", message: hunts.length ? "Ловлю слоты" : "Активных заданий нет", hunts: hunts.length });
+    await setStatus({ level: "ok", message: active.length ? "Ловлю слоты" : "Активных заданий нет", hunts: active.length });
+
+    // Несколько быстрых кругов внутри одного прохода: ближайшие слоты появляются и исчезают за секунды
+    while (active.length) {
+      const { learned = {} } = await chrome.storage.local.get("learned");
+      const still = [];
+      for (const h of active) {
+        const inv = invoices.get(h.hunt_id);
+        if (inv.info.remaining_updates === 0) {
+          await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots: [], ...inv.info });
+          continue;
+        }
+        const done = await checkHunt(cfg, tab.id, cabinetToken, h, inv, learned);
+        if (!done) still.push(h);
+      }
+      active = still;
+      if (Date.now() - started + fast > (TICK_SECONDS - 3) * 1000) break;
+      await sleep(fast);
+    }
   } catch (e) {
     await setStatus({ level: "error", message: String(e.message || e) });
   } finally {

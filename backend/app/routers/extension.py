@@ -31,7 +31,8 @@ router = APIRouter(prefix="/api", tags=["extension"])
 
 ONLINE_SECONDS = 120
 POLL_SECONDS = 30
-ERROR_STREAK_PAUSE = 20  # ≈10 минут одинаковых ошибок кабинета → пауза задания
+FAST_POLL_SECONDS = 10  # внутри прохода расширение проверяет слоты так часто
+ERROR_STREAK_PAUSE = 60  # ≈10 минут одинаковых ошибок кабинета → пауза задания
 
 
 def _hash(key: str) -> str:
@@ -62,7 +63,7 @@ async def extension_state(session: AsyncSession, org_id: int) -> dict:
         msg = ext.message or "Работает"
     return {"exists": True, "online": online, "configured": online and ext.tab_open and ext.token_ok,
             "key_hint": ext.key_hint, "version": ext.version, "last_seen_at": ext.last_seen_at,
-            "tab_open": ext.tab_open, "token_ok": ext.token_ok, "message": msg}
+            "tab_open": ext.tab_open, "token_ok": ext.token_ok, "message": msg, "learned": ext.learned or {}}
 
 
 # ------------------------------------------------------------------ управление ключом (владелец)
@@ -151,7 +152,7 @@ async def ext_hunts(ext: ExtDep, session: SessionDep):
                     "invoice_number": inv.invoice_number, "stock_id": int(stock["id"]),
                     "pool_source": stock.get("poolSource") or "FULLFILMENT"})
     await session.commit()
-    return {"hunts": out, "poll_seconds": POLL_SECONDS}
+    return {"hunts": out, "poll_seconds": POLL_SECONDS, "fast_poll_seconds": FAST_POLL_SECONDS}
 
 
 class SlotIn(BaseModel):
@@ -174,7 +175,7 @@ async def ext_slots(hunt_id: int, body: SlotsIn, ext: ExtDep, session: SessionDe
     hunt = await _hunt(session, ext, hunt_id)
     if hunt.status != "active":
         await session.commit()
-        return {"book": None}
+        return {"book": None, "closed": True}
     inv = await session.get(FboInvoice, hunt.invoice_id)
     if inv is not None:
         if body.remaining_updates is not None:
@@ -184,7 +185,7 @@ async def ext_slots(hunt_id: int, body: SlotsIn, ext: ExtDep, session: SessionDe
     inv = await precheck(session, hunt)
     if inv is None:
         await session.commit()
-        return {"book": None}
+        return {"book": None, "closed": True}
     if body.error:
         msg = f"Кабинет: {body.error}"[:1000]
         hunt.checks += 1
@@ -193,9 +194,11 @@ async def ext_slots(hunt_id: int, body: SlotsIn, ext: ExtDep, session: SessionDe
         hunt.last_error = msg
         if hunt.error_streak >= ERROR_STREAK_PAUSE:
             hunt.status = "paused"
-            hunt.status_reason = ("Кабинет Uzum раз за разом отклоняет запрос слотов. Проверьте поставку в кабинете "
-                                  "(не закончились ли изменения даты) и нажмите «Возобновить».")
+            hunt.status_reason = ("Кабинет Uzum раз за разом отклоняет запрос слотов. Откройте в кабинете смену даты "
+                                  "у этой поставки (робот перенимет формат запроса), затем нажмите «Возобновить».")
             session.add(SlotHuntEvent(hunt_id=hunt.id, kind="paused", message=f"{hunt.status_reason} Ошибка: {msg}"))
+            await session.commit()
+            return {"book": None, "closed": True}
         await session.commit()
         return {"book": None}
     hunt.error_streak = 0
@@ -205,6 +208,26 @@ async def ext_slots(hunt_id: int, body: SlotsIn, ext: ExtDep, session: SessionDe
     if chosen is None:
         return {"book": None}
     return {"book": {"timeFrom": _ms(chosen.start), "timeTo": _ms(chosen.end)}}
+
+
+class LearnedIn(BaseModel):
+    shop_id: int
+    kind: str
+    path: str
+    body: dict
+
+
+@router.post("/ext/learned")
+async def ext_learned(body: LearnedIn, ext: ExtDep, session: SessionDep):
+    """Расширение подсмотрело, как сам кабинет запрашивает/меняет слоты, — сохраняем для отображения и разбора."""
+    if body.kind not in ("get", "set") or "time-slot" not in body.path or len(str(body.body)) > 4000:
+        raise HTTPException(400, "Неожиданный формат")
+    learned = dict(ext.learned or {})
+    learned[f"{body.shop_id}|{body.kind}"] = {"path": body.path, "body": body.body,
+                                               "at": datetime.now(UTC).isoformat()}
+    ext.learned = learned
+    await session.commit()
+    return {"ok": True}
 
 
 class ResultIn(BaseModel):

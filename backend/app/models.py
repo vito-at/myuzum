@@ -365,4 +365,6 @@ class ExtensionClient(Base):
     token_ok: Mapped[bool] = mapped_column(Boolean, default=False)  # расширение видит вход в кабинет
     tab_open: Mapped[bool] = mapped_column(Boolean, default=False)  # открыта вкладка seller.uzum.uz
     message: Mapped[str | None] = mapped_column(Text)
+    # форматы запросов слотов, перенятые у кабинета: {"<shop>|get": {"path", "body", "at"}, ...}
+    learned: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = _now_col()

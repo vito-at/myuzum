@@ -84,7 +84,8 @@ function KeysSection() {
   );
 }
 
-type Ext = { exists: boolean; online: boolean; configured: boolean; key_hint?: string; version?: string | null; last_seen_at?: string | null; message: string };
+type Learned = Record<string, { path: string; body: Record<string, unknown>; at: string }>;
+type Ext = { exists: boolean; online: boolean; configured: boolean; key_hint?: string; version?: string | null; last_seen_at?: string | null; message: string; learned?: Learned };
 
 function ExtensionSection() {
   const [ext, setExt] = useState<Ext | null>(null);
@@ -124,12 +125,35 @@ function ExtensionSection() {
           <Badge tone={ext.configured ? "green" : ext.online ? "amber" : "red"}>{ext.message}</Badge>
         </div>
       )}
+      {ext?.exists && (
+        <div className="rounded-lg border border-slate-200 p-3 text-sm">
+          <div className="font-medium">Форматы запросов, перенятые у кабинета</div>
+          {ext.learned && Object.keys(ext.learned).length ? (
+            <ul className="mt-1 space-y-1">
+              {Object.entries(ext.learned).map(([k, v]) => {
+                const [shop, kind] = k.split("|");
+                return (
+                  <li key={k}>
+                    <details>
+                      <summary className="cursor-pointer text-slate-600">Магазин {shop}: {kind === "get" ? "поиск слотов" : "перенос поставки"} · {dt(v.at)}</summary>
+                      <pre className="mt-1 overflow-x-auto rounded bg-slate-50 p-2 text-xs">{v.path}{"\n"}{JSON.stringify(v.body, null, 1)}</pre>
+                    </details>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mt-1 text-slate-500">Пока нет. Откройте в кабинете Uzum смену даты у любой поставки (для каждого магазина) — робот запомнит, как кабинет запрашивает слоты, и будет делать так же.</p>
+          )}
+        </div>
+      )}
       <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
         <li><a className="text-brand-700 underline" href="/pixelon-slot-robot.zip">Скачайте расширение</a> и распакуйте архив в отдельную папку (например, Документы\pixelon-robot).</li>
         <li>В Chrome откройте адрес <code>chrome://extensions</code>, справа вверху включите <b>«Режим разработчика»</b>.</li>
         <li>Нажмите <b>«Загрузить распакованное»</b> и выберите распакованную папку.</li>
         <li>Нажмите кнопку ниже, скопируйте ключ и вставьте его в открывшиеся настройки расширения.</li>
         <li>Откройте seller.uzum.uz (лучше под сотрудником-роботом) и не закрывайте вкладку.</li>
+        <li>Один раз откройте в кабинете смену даты у поставки каждого магазина — робот перенимет формат запроса.</li>
       </ol>
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" onClick={createKey}>{ext?.exists ? "Создать новый ключ" : "Создать ключ"}</button>
