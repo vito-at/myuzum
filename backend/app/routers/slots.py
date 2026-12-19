@@ -6,8 +6,11 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
 from app.deps import SessionDep, UserDep
-from app.models import FboInvoice, Shop, SlotHunt, SlotHuntEvent
-from app.services.slot_hunter import change_blocker, display_number
+from app.models import ApiKey, FboInvoice, Shop, SlotHunt, SlotHuntEvent
+from app.security import decrypt_secret
+from app.services.slot_hunter import change_blocker, display_number, precheck
+from app.sync.service import sync_fbo_invoices
+from app.uzum.client import UzumAuthError, UzumClient, UzumError
 
 router = APIRouter(prefix="/api", tags=["slots"])
 
@@ -45,6 +48,31 @@ async def list_invoices(user: UserDep, session: SessionDep, shop_id: int | None 
              "remaining_updates": i.remaining_updates, "total_to_stock": i.total_to_stock,
              "total_accepted": i.total_accepted, "date_created": i.date_created,
              "hunt": hunt_out(hunts[i.id]) if i.id in hunts else None} for i, name in rows]
+
+
+@router.post("/fbo/invoices/refresh")
+async def refresh_invoices(user: UserDep, session: SessionDep):
+    """Сразу перечитать поставки из Uzum (официальный API) и закрыть задания у отменённых/принятых поставок."""
+    keys = (await session.scalars(select(ApiKey).where(ApiKey.org_id == user.org_id))).all()
+    if not keys:
+        raise HTTPException(400, "API-ключ Uzum не подключён")
+    updated = 0
+    for key in keys:
+        shops = (await session.scalars(select(Shop).where(Shop.api_key_id == key.id,
+                                                          Shop.is_active.is_(True)))).all()
+        try:
+            async with UzumClient(decrypt_secret(key.token_encrypted)) as client:
+                for shop in shops:
+                    updated += await sync_fbo_invoices(session, shop, client)
+        except UzumAuthError as e:
+            raise HTTPException(400, f"Uzum отклонил API-ключ: {e}") from e
+        except UzumError as e:
+            raise HTTPException(502, f"Uzum API недоступен: {e}") from e
+    for hunt in (await session.scalars(select(SlotHunt).where(
+            SlotHunt.org_id == user.org_id, SlotHunt.status.in_(["active", "paused"])))).all():
+        await precheck(session, hunt)
+    await session.commit()
+    return {"updated": updated}
 
 
 class HuntIn(BaseModel):

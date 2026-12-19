@@ -67,7 +67,7 @@ async def main() -> None:
     sched.add_job(run_for_all_keys, "interval", minutes=30, args=[("products", "finance")], id="finance")
     sched.add_job(run_for_all_keys, "interval", minutes=60, args=[("shops", "expenses")], id="expenses")
     sched.add_job(run_for_all_keys, "cron", hour=3, minute=15, args=[STEPS_ALL, True], id="nightly_full")
-    sched.add_job(run_for_all_keys, "interval", minutes=15, args=[("fbo_invoices",)], id="fbo_invoices")
+    sched.add_job(run_for_all_keys, "interval", minutes=3, args=[("fbo_invoices",)], id="fbo_invoices")
     sched.add_job(close_stale_hunts, "interval", minutes=5, id="slot_hunt_expire")
     sched.add_job(telegram_tick, "interval", seconds=5, id="telegram")
     sched.start()

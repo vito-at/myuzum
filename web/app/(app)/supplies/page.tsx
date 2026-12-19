@@ -96,8 +96,10 @@ export default function SuppliesPage() {
 
   async function refreshFromUzum() {
     setRefreshing(true);
-    try { await api("/sync", { method: "POST" }); } catch {}
-    setTimeout(() => { load(); setRefreshing(false); }, 60000);
+    setError(null);
+    try { await api("/fbo/invoices/refresh", { method: "POST" }); await load(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setRefreshing(false); }
   }
 
   function openHunt(inv: Invoice) {
@@ -139,7 +141,7 @@ export default function SuppliesPage() {
     <div className="space-y-4">
       <PageTitle title="Поставки FBO">
         <ShopSelect />
-        <button className="btn-ghost" onClick={refreshFromUzum} disabled={refreshing}>{refreshing ? "Обновляем… (~1 мин)" : "🔄 Обновить из Uzum"}</button>
+        <button className="btn-ghost" onClick={refreshFromUzum} disabled={refreshing}>{refreshing ? "Обновляем…" : "🔄 Обновить из Uzum"}</button>
       </PageTitle>
 
       {configured === false && (

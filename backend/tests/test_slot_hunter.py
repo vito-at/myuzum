@@ -206,3 +206,24 @@ async def test_locked_supplies_cannot_be_hunted(setup, session):
     fi.slot_to = fi.slot_from + timedelta(hours=1)
     await session.commit()
     assert "прошёл" in (await c.get("/api/fbo/invoices")).json()[0]["blocked_reason"]
+
+
+async def test_refresh_invoices_closes_cancelled(setup, session):
+    c, fake = setup
+    inv = (await c.get("/api/fbo/invoices")).json()[0]
+    today = datetime.now(TZ).date()
+    hunt = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": str(today),
+                                                  "date_to": str(today + timedelta(days=3))})).json()
+    # продавец отменил поставку в кабинете
+    fake.fbo_invoices[1001][0]["status"] = "CANCELED"
+    fake.fbo_invoices[1001][0]["invoiceStatus"] = {"value": "CANCELED", "text": "Отменена"}
+    with respx.mock(assert_all_called=False) as r:
+        r.route(host="test").pass_through()
+        fake.install(r)
+        res = await c.post("/api/fbo/invoices/refresh")
+    assert res.status_code == 200 and res.json()["updated"] == 1
+    listed = (await c.get("/api/fbo/invoices")).json()[0]
+    assert listed["status"] == "CANCELED" and listed["blocked_reason"]
+    h = await session.get(SlotHunt, hunt["id"])
+    await session.refresh(h)
+    assert h.status == "failed" and "отменена" in h.status_reason
