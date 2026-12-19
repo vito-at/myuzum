@@ -27,7 +27,7 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center p-4">
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6">
         <div>
-          <div className="text-2xl font-bold text-brand-700">Pixelon</div>
+          <div className="text-2xl font-bold text-brand-700">MyUzum</div>
           <div className="text-sm text-slate-500">Учёт продаж и прибыли на Uzum Market</div>
         </div>
         <div>

@@ -77,7 +77,7 @@ async def test(owner: OwnerDep, session: SessionDep):
         raise HTTPException(400, "Telegram ещё не подключён")
     try:
         await tg_call(decrypt_secret(bot.token_encrypted), "sendMessage", chat_id=owner.telegram_chat_id,
-                      text="Проверка: уведомления Pixelon работают ✅")
+                      text="Проверка: уведомления MyUzum работают ✅")
     except TelegramError as e:
         raise HTTPException(502, str(e)) from e
     return {"ok": True}

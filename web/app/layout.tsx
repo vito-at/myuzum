@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Pixelon — учёт продаж Uzum",
+  title: "MyUzum — учёт продаж Uzum",
   description: "Продажи, себестоимость и прибыль магазинов на Uzum Market",
 };
 

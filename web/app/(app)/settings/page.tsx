@@ -148,7 +148,7 @@ function ExtensionSection() {
         </div>
       )}
       <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
-        <li><a className="text-brand-700 underline" href="/pixelon-slot-robot.zip">Скачайте расширение</a> и распакуйте архив в отдельную папку (например, Документы\pixelon-robot).</li>
+        <li><a className="text-brand-700 underline" href="/myuzum-slot-robot.zip">Скачайте расширение</a> и распакуйте архив в отдельную папку (например, Документы\myuzum-robot).</li>
         <li>В Chrome откройте адрес <code>chrome://extensions</code>, справа вверху включите <b>«Режим разработчика»</b>.</li>
         <li>Нажмите <b>«Загрузить распакованное»</b> и выберите распакованную папку.</li>
         <li>Нажмите кнопку ниже, скопируйте ключ и вставьте его в открывшиеся настройки расширения.</li>
@@ -210,7 +210,7 @@ function TelegramSection() {
         <>
           <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
             <li>Откройте в Telegram <a className="text-brand-700 underline" href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> и отправьте команду <code>/newbot</code>.</li>
-            <li>Придумайте название (например, «Pixelon уведомления») и имя, оканчивающееся на <code>bot</code> (например, <code>pixelon_uzum_bot</code>).</li>
+            <li>Придумайте название (например, «MyUzum уведомления») и имя, оканчивающееся на <code>bot</code> (например, <code>myuzum_notify_bot</code>).</li>
             <li>BotFather пришлёт токен вида <code>123456789:AA…</code> — скопируйте его и вставьте ниже. Никому больше его не отправляйте.</li>
           </ol>
           <form onSubmit={saveBot} className="grid gap-2 sm:grid-cols-[1fr_auto]">

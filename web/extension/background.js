@@ -1,5 +1,5 @@
-// Pixelon — робот слотов Uzum (фоновая часть).
-// Берёт задания с сервера Pixelon, через открытую вкладку seller.uzum.uz смотрит свободные слоты FBO-поставки
+// MyUzum — робот слотов Uzum (фоновая часть).
+// Берёт задания с сервера MyUzum, через открытую вкладку seller.uzum.uz смотрит свободные слоты FBO-поставки
 // и, если сервер выбрал слот, переносит поставку и сообщает результат.
 //
 // Формат запросов слотов у разных складов разный, поэтому робот «учится у кабинета»: когда вы сами открываете
@@ -98,8 +98,8 @@ async function server(cfg, path, body) {
     headers: { "X-Extension-Key": cfg.extKey, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (r.status === 401) throw new Error("Сервер Pixelon не принял ключ расширения — создайте новый в «Настройках»");
-  if (!r.ok) throw new Error("Сервер Pixelon: HTTP " + r.status);
+  if (r.status === 401) throw new Error("Сервер MyUzum не принял ключ расширения — создайте новый в «Настройках»");
+  if (!r.ok) throw new Error("Сервер MyUzum: HTTP " + r.status);
   return r.json();
 }
 

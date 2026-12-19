@@ -87,7 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen pb-20 md:pb-0 md:pl-56">
         <aside className="fixed inset-y-0 left-0 hidden w-56 flex-col border-r border-slate-200 bg-white md:flex">
           <div className="px-5 py-5">
-            <div className="text-lg font-bold text-brand-700">Pixelon</div>
+            <div className="text-lg font-bold text-brand-700">MyUzum</div>
             <div className="text-xs text-slate-500">Учёт продаж Uzum</div>
           </div>
           <nav className="flex-1 space-y-1 px-3">
@@ -106,7 +106,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur md:hidden">
-          <div className="font-bold text-brand-700">Pixelon</div>
+          <div className="font-bold text-brand-700">MyUzum</div>
           <button onClick={logout} className="text-xs text-slate-500">Выйти</button>
         </header>
 

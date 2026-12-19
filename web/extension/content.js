@@ -1,6 +1,6 @@
 // Выполняет запросы к API кабинета изнутри вкладки seller.uzum.uz — так же, как это делает сам кабинет.
-if (!window.__pixelonSlotRobot) {
-  window.__pixelonSlotRobot = true;
+if (!window.__myuzumSlotRobot) {
+  window.__myuzumSlotRobot = true;
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || msg.type !== "cabinetFetch") return;
     fetch("https://api-seller.uzum.uz/api" + msg.path, {
