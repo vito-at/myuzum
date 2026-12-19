@@ -80,7 +80,7 @@ async def test_fbo_invoices_synced(setup, session):
     invs = (await c.get("/api/fbo/invoices")).json()
     assert len(invs) == 1
     inv = invs[0]
-    assert inv["invoice_number"] == 555001 and inv["remaining_updates"] == 3
+    assert inv["invoice_number"] == "110003001" and inv["remaining_updates"] == 3
     assert inv["stock_title"] == "Склад Ташкент" and inv["slot_from"]
 
 
@@ -176,3 +176,33 @@ async def test_hunt_limits_and_validation(setup, session):
     assert hunts[a["id"]]["status"] == "cancelled" and hunts[b["id"]]["status"] == "active"
     assert (await c.patch(f"/api/slot-hunts/{b['id']}", json={"status": "paused"})).json()["status"] == "paused"
     assert (await c.patch(f"/api/slot-hunts/{b['id']}", json={"status": "done"})).status_code == 400
+
+
+async def test_locked_supplies_cannot_be_hunted(setup, session):
+    c, fake = setup
+    inv = (await c.get("/api/fbo/invoices")).json()[0]
+    assert inv["blocked_reason"] is None
+    today = datetime.now(TZ).date()
+    body = {"invoice_id": inv["id"], "date_from": str(today), "date_to": str(today + timedelta(days=3))}
+    hunt = (await c.post("/api/slot-hunts", json=body)).json()
+
+    fi = await session.get(FboInvoice, inv["id"])
+    fi.status = "ACCEPTED"  # поставку приняли на складе
+    await session.commit()
+    listed = (await c.get("/api/fbo/invoices")).json()[0]
+    assert "принята" in listed["blocked_reason"]
+    r = await c.post("/api/slot-hunts", json=body)
+    assert r.status_code == 400 and "принята" in r.json()["detail"]
+
+    # уже запущенное задание закрывается при следующей проверке
+    await run_active_hunts(session)
+    h = await session.get(SlotHunt, hunt["id"])
+    await session.refresh(h)
+    assert h.status == "failed" and "принята" in h.status_reason
+
+    # просроченный слот тоже блокирует
+    fi.status = "CREATED"
+    fi.slot_from = datetime.now(TZ) - timedelta(days=3)
+    fi.slot_to = fi.slot_from + timedelta(hours=1)
+    await session.commit()
+    assert "прошёл" in (await c.get("/api/fbo/invoices")).json()[0]["blocked_reason"]

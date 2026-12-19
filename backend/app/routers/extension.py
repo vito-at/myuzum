@@ -20,6 +20,7 @@ from app.deps import OwnerDep, SessionDep
 from app.models import ExtensionClient, FboInvoice, Shop, SlotHunt, SlotHuntEvent
 from app.services.slot_hunter import (
     Slot,
+    display_number,
     pick_slot,
     precheck,
     record_booked,
@@ -149,7 +150,7 @@ async def ext_hunts(ext: ExtDep, session: SessionDep):
             hunt.last_error = "У поставки нет данных о складе — дождитесь синхронизации поставок"
             continue
         out.append({"hunt_id": hunt.id, "uzum_shop_id": shop.uzum_shop_id, "uzum_invoice_id": inv.uzum_invoice_id,
-                    "invoice_number": inv.invoice_number, "stock_id": int(stock["id"]),
+                    "invoice_number": display_number(inv), "stock_id": int(stock["id"]),
                     "pool_source": stock.get("poolSource") or "FULLFILMENT"})
     await session.commit()
     return {"hunts": out, "poll_seconds": POLL_SECONDS, "fast_poll_seconds": FAST_POLL_SECONDS}

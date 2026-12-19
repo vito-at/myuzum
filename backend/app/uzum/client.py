@@ -86,7 +86,7 @@ class UzumClient:
         s = get_settings()
         self._client = httpx.AsyncClient(
             base_url=s.uzum_base_url.rstrip("/") + "/",
-            headers={"Authorization": token, "Accept": "application/json"},
+            headers={"Authorization": token, "Accept": "application/json", "Accept-Language": "ru"},
             timeout=s.uzum_timeout,
             transport=transport,
         )

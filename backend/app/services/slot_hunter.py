@@ -62,6 +62,29 @@ def get_provider(org_id: int) -> CabinetSlotProvider:
     return _provider_factory(org_id)
 
 
+# ------------------------------------------------------------------ поставка: номер и можно ли менять
+
+# В этих статусах кабинет менять дату не даёт (поставка принята, отменена или уже на приёмке)
+LOCKED_STATUSES = {"ACCEPTED", "CANCELED", "CANCELLED", "ACCEPTANCE_IN_PROGRESS", "ARCHIVED"}
+
+
+def display_number(inv: FboInvoice) -> str:
+    """Номер, как его показывает кабинет: 11000 + ID поставки (API добавляет ещё контрольную цифру)."""
+    return f"11000{inv.uzum_invoice_id}"
+
+
+def change_blocker(inv: FboInvoice, now: datetime | None = None) -> str | None:
+    """Почему у поставки нельзя ловить слот (None — можно)."""
+    if (inv.status or "").upper() in LOCKED_STATUSES:
+        return "Поставка уже принята или отменена — менять её дату нельзя"
+    if inv.remaining_updates is not None and inv.remaining_updates <= 0:
+        return "Uzum больше не разрешает менять эту поставку (лимит изменений исчерпан)"
+    now = now or datetime.now(UTC)
+    if inv.slot_from and inv.slot_to and inv.slot_to < now and inv.slot_status != "CANCELED":
+        return "Слот поставки уже прошёл — кабинет не даёт менять дату просроченной поставки"
+    return None
+
+
 # ------------------------------------------------------------------ правила выбора
 
 
@@ -116,9 +139,8 @@ async def precheck(session: AsyncSession, hunt: SlotHunt, now: datetime | None =
         hunt.status, hunt.status_reason = "failed", "Окно дат уже прошло, подходящий слот не появился"
         _event(session, hunt, "failed", hunt.status_reason)
         return None
-    if inv.remaining_updates is not None and inv.remaining_updates <= 0:
-        hunt.status = "failed"
-        hunt.status_reason = "Uzum больше не разрешает менять эту поставку (лимит изменений исчерпан)"
+    if blocker := change_blocker(inv, now):
+        hunt.status, hunt.status_reason = "failed", blocker
         _event(session, hunt, "failed", hunt.status_reason)
         return None
     if inv.slot_from and inv.slot_to and slot_matches(Slot(inv.slot_from, inv.slot_to), hunt):
@@ -158,8 +180,7 @@ def record_booked(session: AsyncSession, hunt: SlotHunt, inv: FboInvoice, slot: 
         inv.remaining_updates -= 1
     hunt.status = "done"
     hunt.booked_from, hunt.booked_to = slot.start, slot.end
-    number = inv.invoice_number or inv.uzum_invoice_id
-    hunt.status_reason = f"Поставка №{number} перенесена: {old} → {_fmt(slot.start)}"
+    hunt.status_reason = f"Поставка №{display_number(inv)} перенесена: {old} → {_fmt(slot.start)}"
     _event(session, hunt, "booked", hunt.status_reason)
 
 

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.deps import SessionDep, UserDep
 from app.models import FboInvoice, Shop, SlotHunt, SlotHuntEvent
+from app.services.slot_hunter import change_blocker, display_number
 
 router = APIRouter(prefix="/api", tags=["slots"])
 
@@ -34,11 +35,11 @@ async def list_invoices(user: UserDep, session: SessionDep, shop_id: int | None 
          .where(Shop.org_id == user.org_id))
     if shop_id:
         q = q.where(FboInvoice.shop_id == shop_id)
-    rows = (await session.execute(q.order_by(FboInvoice.slot_from.desc().nulls_last(), FboInvoice.id.desc())
-                                  .limit(300))).all()
+    rows = (await session.execute(q.order_by(FboInvoice.uzum_invoice_id.desc()).limit(300))).all()
     hunts = {h.invoice_id: h for h in (await session.scalars(
         select(SlotHunt).where(SlotHunt.org_id == user.org_id, SlotHunt.status.in_(["active", "paused"])))).all()}
-    return [{"id": i.id, "shop": name, "uzum_invoice_id": i.uzum_invoice_id, "invoice_number": i.invoice_number,
+    return [{"id": i.id, "shop": name, "uzum_invoice_id": i.uzum_invoice_id, "invoice_number": display_number(i),
+             "full_price": (i.raw or {}).get("fullPrice"), "blocked_reason": change_blocker(i),
              "status": i.status, "status_text": i.status_text, "stock_title": i.stock_title,
              "slot_from": i.slot_from, "slot_to": i.slot_to, "slot_status": i.slot_status,
              "remaining_updates": i.remaining_updates, "total_to_stock": i.total_to_stock,
@@ -78,7 +79,7 @@ async def list_hunts(user: UserDep, session: SessionDep):
     out = []
     for h in hunts:
         i = invs.get(h.invoice_id)
-        out.append({**hunt_out(h), "invoice_number": i.invoice_number if i else None,
+        out.append({**hunt_out(h), "invoice_number": display_number(i) if i else None,
                     "stock_title": i.stock_title if i else None, "slot_from": i.slot_from if i else None,
                     "slot_to": i.slot_to if i else None})
     return out
@@ -91,8 +92,8 @@ async def create_hunt(body: HuntIn, user: UserDep, session: SessionDep):
         raise HTTPException(400, "Дата «с» позже даты «по»")
     if body.time_from and body.time_to and body.time_from >= body.time_to:
         raise HTTPException(400, "Время «с» должно быть раньше времени «до»")
-    if inv.remaining_updates is not None and inv.remaining_updates <= 0:
-        raise HTTPException(400, "Uzum больше не разрешает менять эту поставку (лимит изменений исчерпан)")
+    if blocker := change_blocker(inv):
+        raise HTTPException(400, blocker)
     # одно активное задание на поставку: старое отменяем
     for old in (await session.scalars(select(SlotHunt).where(
             SlotHunt.invoice_id == inv.id, SlotHunt.status.in_(["active", "paused"])))).all():

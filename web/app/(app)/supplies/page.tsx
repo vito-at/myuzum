@@ -1,26 +1,43 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/components/AppShell";
 import { ShopSelect } from "@/components/Filters";
 import { Badge, Empty, ErrorBox, Modal, Notice, PageTitle, Spinner } from "@/components/ui";
 import { api, qs } from "@/lib/api";
-import { addDays, dt, num, todayTashkent, TZ } from "@/lib/format";
+import { addDays, dt, money, num, todayTashkent, TZ } from "@/lib/format";
 
 type Hunt = {
   id: number; invoice_id: number; date_from: string; date_to: string; time_from: string | null; time_to: string | null;
   status: "active" | "paused" | "done" | "failed" | "cancelled"; status_reason: string | null; checks: number;
   last_checked_at: string | null; last_error: string | null; booked_from: string | null; created_at: string;
-  invoice_number?: number | null; stock_title?: string | null; slot_from?: string | null;
+  invoice_number?: string | null; stock_title?: string | null; slot_from?: string | null;
 };
 type Invoice = {
-  id: number; shop: string; uzum_invoice_id: number; invoice_number: number | null; status: string | null; status_text: string | null;
+  id: number; shop: string; uzum_invoice_id: number; invoice_number: string; status: string | null; status_text: string | null;
   stock_title: string | null; slot_from: string | null; slot_to: string | null; slot_status: string | null;
-  remaining_updates: number | null; total_to_stock: number | null; total_accepted: number | null; hunt: Hunt | null;
+  remaining_updates: number | null; total_to_stock: number | null; total_accepted: number | null;
+  full_price: number | null; blocked_reason: string | null; hunt: Hunt | null;
 };
 type Event = { id: number; kind: string; message: string; created_at: string };
+type Tone = "blue" | "amber" | "green" | "red" | "slate";
 
-const HUNT: Record<Hunt["status"], { label: string; tone: "blue" | "amber" | "green" | "red" | "slate" }> = {
+// Статусы поставок — как в кабинете Uzum
+const STATUS: Record<string, { label: string; tone: Tone }> = {
+  CREATED: { label: "Создана", tone: "slate" },
+  ACCEPTANCE_IN_PROGRESS: { label: "Идёт приёмка", tone: "amber" },
+  ACCEPTED: { label: "Принята на складе", tone: "green" },
+  CANCELED: { label: "Отменена", tone: "red" },
+  CANCELLED: { label: "Отменена", tone: "red" },
+};
+const STATUS_FILTERS = [
+  { key: "", label: "Все поставки" },
+  { key: "CREATED", label: "Создана" },
+  { key: "ACCEPTED", label: "Принята на складе" },
+  { key: "CANCELED", label: "Отменена" },
+];
+
+const HUNT: Record<Hunt["status"], { label: string; tone: Tone }> = {
   active: { label: "Ловим слот", tone: "blue" },
   paused: { label: "Пауза", tone: "amber" },
   done: { label: "Готово", tone: "green" },
@@ -28,13 +45,18 @@ const HUNT: Record<Hunt["status"], { label: string; tone: "blue" | "amber" | "gr
   cancelled: { label: "Отменено", tone: "slate" },
 };
 
-function slotText(from: string | null, to: string | null) {
-  if (!from) return "не забронирован";
-  const f = new Date(from);
-  const day = f.toLocaleDateString("ru-RU", { timeZone: TZ, weekday: "short", day: "2-digit", month: "2-digit" });
-  const tf = f.toLocaleTimeString("ru-RU", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
-  const tt = to ? new Date(to).toLocaleTimeString("ru-RU", { timeZone: TZ, hour: "2-digit", minute: "2-digit" }) : "";
-  return `${day}, ${tf}${tt ? "–" + tt : ""}`;
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { timeZone: TZ, day: "2-digit", month: "2-digit", year: "numeric" });
+const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString("ru-RU", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+
+function SlotCell({ inv }: { inv: Invoice }) {
+  if (!inv.slot_from) return <span className="text-brand-700">Не выбрано</span>;
+  const cancelled = inv.slot_status === "CANCELED";
+  return (
+    <div className={cancelled ? "text-slate-400 line-through" : ""}>
+      <div>{fmtDate(inv.slot_from)}</div>
+      {inv.slot_to && <div className="text-xs text-slate-500">{fmtTime(inv.slot_from)} – {fmtTime(inv.slot_to)}</div>}
+    </div>
+  );
 }
 
 function windowText(h: Hunt) {
@@ -45,7 +67,7 @@ function windowText(h: Hunt) {
 }
 
 export default function SuppliesPage() {
-  const { filter, isOwner } = useApp();
+  const { filter, isOwner, shops } = useApp();
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [hunts, setHunts] = useState<Hunt[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
@@ -55,7 +77,9 @@ export default function SuppliesPage() {
   const [form, setForm] = useState({ date_from: "", date_to: "", time_from: "", time_to: "" });
   const [formError, setFormError] = useState<string | null>(null);
   const [events, setEvents] = useState<{ hunt: Hunt; items: Event[] } | null>(null);
-  const [onlyOpen, setOnlyOpen] = useState(true);
+  const [statusFilter, setStatusFilter] = useState("CREATED");
+  const [search, setSearch] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -69,6 +93,12 @@ export default function SuppliesPage() {
   }, [filter.shopId]);
 
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+
+  async function refreshFromUzum() {
+    setRefreshing(true);
+    try { await api("/sync", { method: "POST" }); } catch {}
+    setTimeout(() => { load(); setRefreshing(false); }, 60000);
+  }
 
   function openHunt(inv: Invoice) {
     const t = todayTashkent();
@@ -88,7 +118,6 @@ export default function SuppliesPage() {
   }
 
   async function setStatus(h: Hunt, status: string) {
-    if (status === "cancelled" && !confirm("Отменить задание?")) return;
     await api(`/slot-hunts/${h.id}`, { method: "PATCH", json: { status } });
     await load();
   }
@@ -97,12 +126,21 @@ export default function SuppliesPage() {
     setEvents({ hunt: h, items: await api<Event[]>(`/slot-hunts/${h.id}/events`) });
   }
 
-  const closed = new Set(["ACCEPTED", "CANCELLED", "CANCELED", "COMPLETED"]);
-  const shown = (invoices || []).filter((i) => !onlyOpen || !closed.has((i.status || "").toUpperCase()));
+  const shown = useMemo(() => (invoices || []).filter((i) => {
+    const st = (i.status || "").toUpperCase();
+    if (statusFilter === "CANCELED" ? !["CANCELED", "CANCELLED"].includes(st) : statusFilter && st !== statusFilter) return false;
+    const q = search.trim();
+    return !q || i.invoice_number.includes(q) || String(i.uzum_invoice_id).includes(q);
+  }), [invoices, statusFilter, search]);
+  const multiShop = shops.length > 1 && !filter.shopId;
+  const history = hunts.filter((h) => !["active", "paused"].includes(h.status));
 
   return (
     <div className="space-y-4">
-      <PageTitle title="FBO-поставки и слоты"><ShopSelect /></PageTitle>
+      <PageTitle title="Поставки FBO">
+        <ShopSelect />
+        <button className="btn-ghost" onClick={refreshFromUzum} disabled={refreshing}>{refreshing ? "Обновляем… (~1 мин)" : "🔄 Обновить из Uzum"}</button>
+      </PageTitle>
 
       {configured === false && (
         <Notice>
@@ -110,61 +148,89 @@ export default function SuppliesPage() {
           {isOwner ? <Link className="underline" href="/settings">Установка и ключ — в «Настройках»</Link> : null}
         </Notice>
       )}
-      {configured === true && <Notice tone="ok">Робот слотов на связи: проверяет слоты каждые 30 секунд.</Notice>}
-      <Notice tone="info">У каждой поставки Uzum разрешает всего несколько изменений даты. Робот переносит поставку <b>один раз</b>, сразу на первый подходящий слот из вашего окна.</Notice>
+      {configured === true && <Notice tone="ok">Робот слотов на связи: проверяет слоты примерно каждые 10 секунд.</Notice>}
       <ErrorBox error={error} />
 
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Только незавершённые поставки</label>
-
-      {!invoices ? <Spinner /> : !shown.length ? <div className="card"><Empty>Поставок нет. Создайте поставку в кабинете Uzum — она появится здесь в течение 15 минут.</Empty></div> : (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {shown.map((i) => (
-            <div key={i.id} className="card space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-semibold">Поставка №{i.invoice_number ?? i.uzum_invoice_id}</div>
-                  <div className="text-xs text-slate-500">{i.shop} · {i.stock_title ?? "склад —"} · {num(i.total_to_stock)} шт.</div>
-                </div>
-                <Badge>{i.status_text || i.status || "—"}</Badge>
-              </div>
-              <div className="text-sm">
-                Слот: <b>{slotText(i.slot_from, i.slot_to)}</b>
-                {i.slot_status === "CANCELED" && <Badge tone="red">отменён</Badge>}
-              </div>
-              <div className="text-xs text-slate-500">Можно изменить ещё: {i.remaining_updates ?? "?"} раз</div>
-              {i.hunt ? (
-                <div className="rounded-lg border border-brand-100 bg-brand-50 p-2 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div><Badge tone={HUNT[i.hunt.status].tone}>{HUNT[i.hunt.status].label}</Badge> <span className="ml-1">цель: {windowText(i.hunt)}</span></div>
-                    <div className="flex gap-2 text-xs">
-                      {i.hunt.status === "active" ? <button className="text-brand-700" onClick={() => setStatus(i.hunt!, "paused")}>Пауза</button>
-                        : <button className="text-brand-700" onClick={() => setStatus(i.hunt!, "active")}>Возобновить</button>}
-                      <button className="text-red-600" onClick={() => setStatus(i.hunt!, "cancelled")}>Отменить</button>
-                      <button className="text-slate-600" onClick={() => showEvents(i.hunt!)}>Журнал</button>
-                    </div>
-                  </div>
-                  <div className="mt-1 text-xs text-slate-500">Проверок: {num(i.hunt.checks)} · последняя {dt(i.hunt.last_checked_at)}</div>
-                  {i.hunt.last_error && <div className="mt-1 text-xs text-amber-700">{i.hunt.last_error}</div>}
-                </div>
-              ) : (
-                <button className="btn-primary" disabled={i.remaining_updates === 0} onClick={() => openHunt(i)}>
-                  🎯 Ловить слот
-                </button>
-              )}
-            </div>
-          ))}
+      <div className="card space-y-3 p-0">
+        <div className="flex flex-wrap gap-2 px-4 pt-4">
+          <input className="input max-w-xs" placeholder="Номер поставки" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select className="input w-auto" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            {STATUS_FILTERS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+          </select>
         </div>
-      )}
+        <div className="overflow-x-auto">
+          {!invoices ? <Spinner /> : !shown.length ? (
+            <Empty>Поставок нет. Если вы только что создали поставку в кабинете — нажмите «Обновить из Uzum».</Empty>
+          ) : (
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Статус</th><th>Номер</th><th>Время поставки</th><th>Место приёма</th>
+                  <th className="num">Товары, шт<div className="font-normal normal-case tracking-normal text-slate-400">план / факт</div></th>
+                  <th className="num">Стоимость, сум</th><th>Робот слотов</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((i) => {
+                  const st = STATUS[(i.status || "").toUpperCase()] || { label: i.status_text || i.status || "—", tone: "slate" as Tone };
+                  const h = i.hunt;
+                  return (
+                    <tr key={i.id} className={h?.status === "active" ? "bg-brand-50/60" : ""}>
+                      <td><Badge tone={st.tone}>{st.label}</Badge></td>
+                      <td className="whitespace-nowrap font-medium">
+                        {i.invoice_number}
+                        {multiShop && <div className="text-xs font-normal text-slate-500">{i.shop}</div>}
+                      </td>
+                      <td className="whitespace-nowrap"><SlotCell inv={i} /></td>
+                      <td>{i.stock_title || "—"}</td>
+                      <td className="num">{num(i.total_to_stock)}{i.total_accepted ? <span className="text-slate-400"> / {num(i.total_accepted)}</span> : null}</td>
+                      <td className="num">{money(i.full_price, false)}</td>
+                      <td className="min-w-[14rem]">
+                        {h ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge tone={HUNT[h.status].tone}>{HUNT[h.status].label}</Badge>
+                              <span className="text-xs">на {windowText(h)}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-3 text-xs">
+                              {h.status === "active"
+                                ? <button className="text-brand-700" onClick={() => setStatus(h, "paused")}>Пауза</button>
+                                : <button className="text-brand-700" onClick={() => setStatus(h, "active")}>Возобновить</button>}
+                              <button className="text-red-600" onClick={() => setStatus(h, "cancelled")}>Отменить</button>
+                              <button className="text-slate-600" onClick={() => showEvents(h)}>Журнал</button>
+                            </div>
+                            <div className="text-xs text-slate-500">Проверок: {num(h.checks)} · {dt(h.last_checked_at)}</div>
+                            {(h.status === "paused" ? h.status_reason : h.last_error) && (
+                              <div className="max-w-xs text-xs text-amber-700">{h.status === "paused" ? h.status_reason : h.last_error}</div>
+                            )}
+                          </div>
+                        ) : i.blocked_reason ? (
+                          <span className="block max-w-[14rem] text-xs text-slate-400">{i.blocked_reason.split(" — ")[0]}</span>
+                        ) : (
+                          <div className="space-y-1">
+                            <button className="btn-primary px-2 py-1 text-xs" onClick={() => openHunt(i)}>🎯 Ловить слот</button>
+                            {i.remaining_updates !== null && <div className="text-xs text-slate-400">изменений осталось: {i.remaining_updates}</div>}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
 
-      {hunts.some((h) => !["active", "paused"].includes(h.status)) && (
+      {history.length > 0 && (
         <div className="card overflow-x-auto">
-          <h2 className="mb-2 font-semibold">История заданий</h2>
+          <h2 className="mb-2 font-semibold">История заданий робота</h2>
           <table className="tbl">
             <thead><tr><th>Поставка</th><th>Цель</th><th>Статус</th><th>Результат</th><th /></tr></thead>
             <tbody>
-              {hunts.filter((h) => !["active", "paused"].includes(h.status)).map((h) => (
+              {history.map((h) => (
                 <tr key={h.id}>
-                  <td>№{h.invoice_number ?? "—"}<div className="text-xs text-slate-500">{h.stock_title}</div></td>
+                  <td className="whitespace-nowrap">№{h.invoice_number ?? "—"}<div className="text-xs text-slate-500">{h.stock_title}</div></td>
                   <td className="whitespace-nowrap">{windowText(h)}</td>
                   <td><Badge tone={HUNT[h.status].tone}>{HUNT[h.status].label}</Badge></td>
                   <td className="text-xs">{h.status_reason}</td>
@@ -179,14 +245,19 @@ export default function SuppliesPage() {
       <Modal open={!!target} onClose={() => setTarget(null)} title={`Ловить слот — поставка №${target?.invoice_number ?? ""}`}>
         {target && (
           <div className="space-y-3">
-            <p className="text-sm text-slate-600">Сейчас: <b>{slotText(target.slot_from, target.slot_to)}</b>. Робот будет проверять свободные слоты каждые ~30 секунд и перенесёт поставку на <b>самый ранний</b> подходящий слот.</p>
+            <p className="text-sm text-slate-600">
+              Сейчас: <b>{target.slot_from ? `${fmtDate(target.slot_from)} ${fmtTime(target.slot_from)}` : "время не выбрано"}</b>.
+              Робот проверяет свободные слоты примерно каждые 10 секунд и бронирует <b>самый ранний</b> подходящий.
+            </p>
             <div className="grid grid-cols-2 gap-3">
               <div><label className="label">Дата с</label><input type="date" className="input" value={form.date_from} min={todayTashkent()} onChange={(e) => setForm({ ...form, date_from: e.target.value })} /></div>
               <div><label className="label">Дата по</label><input type="date" className="input" value={form.date_to} min={form.date_from} onChange={(e) => setForm({ ...form, date_to: e.target.value })} /></div>
               <div><label className="label">Время с (необязательно)</label><input type="time" className="input" value={form.time_from} onChange={(e) => setForm({ ...form, time_from: e.target.value })} /></div>
               <div><label className="label">Время до (необязательно)</label><input type="time" className="input" value={form.time_to} onChange={(e) => setForm({ ...form, time_to: e.target.value })} /></div>
             </div>
-            {target.remaining_updates !== null && <Notice tone="info">Uzum разрешает изменить эту поставку ещё {target.remaining_updates} раз — робот потратит одно изменение.</Notice>}
+            {target.remaining_updates !== null && target.slot_from && (
+              <Notice tone="info">Uzum разрешает изменить эту поставку ещё {target.remaining_updates} раз — робот потратит одно изменение.</Notice>
+            )}
             <ErrorBox error={formError} />
             <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => setTarget(null)}>Отмена</button><button className="btn-primary" onClick={createHunt}>Запустить</button></div>
           </div>

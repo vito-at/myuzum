@@ -40,7 +40,7 @@ async def test_extension_flow(setup, session):  # noqa: F811
 
     tasks = (await c.get("/api/ext/hunts", headers=H)).json()["hunts"]
     assert tasks == [{"hunt_id": hunt["id"], "uzum_shop_id": 1001, "uzum_invoice_id": 3001,
-                      "invoice_number": 555001, "stock_id": 1, "pool_source": "FULLFILMENT"}]
+                      "invoice_number": "110003001", "stock_id": 1, "pool_source": "FULLFILMENT"}]
 
     # слотов в окне нет
     other = today + timedelta(days=4)
