@@ -383,4 +383,5 @@ class TelegramBot(Base):
     username: Mapped[str] = mapped_column(String(64))
     updates_offset: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text)
+    last_daily_report: Mapped[date | None] = mapped_column(Date)  # чтобы отчёт за день ушёл один раз
     created_at: Mapped[datetime] = _now_col()

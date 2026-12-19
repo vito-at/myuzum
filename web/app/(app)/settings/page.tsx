@@ -205,7 +205,7 @@ function TelegramSection() {
   return (
     <div className="card space-y-3">
       <h2 className="font-semibold">Telegram-уведомления</h2>
-      <p className="text-sm text-slate-500">Бот напишет вам, когда робот поймает слот поставки или остановит задание.</p>
+      <p className="text-sm text-slate-500">Бот напишет вам, когда робот поймает слот поставки или остановит задание, и каждый день в 21:00 пришлёт итоги дня. Команды в боте: /today, /week, /month, /stock.</p>
       {!tg ? <Spinner /> : !tg.bot_configured ? (
         <>
           <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
@@ -231,6 +231,7 @@ function TelegramSection() {
             {tg.linked ? (
               <>
                 <button className="btn-ghost" disabled={busy} onClick={() => run(async () => { await api("/telegram/test", { method: "POST" }); setMsg("Тестовое сообщение отправлено — проверьте Telegram."); })}>Отправить тест</button>
+                <button className="btn-ghost" disabled={busy} onClick={() => run(async () => { await api("/telegram/report", { method: "POST" }); setMsg("Итоги дня отправлены в Telegram."); })}>Прислать итоги дня сейчас</button>
                 <button className="btn-ghost" disabled={busy} onClick={() => run(async () => { await api("/telegram/link", { method: "DELETE" }); setLink(null); await load(); })}>Отключить уведомления</button>
               </>
             ) : (

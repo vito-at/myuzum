@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ApiKey
 from app.services.slot_hunter import expire_hunts
-from app.services.telegram import handle_updates, send_pending_events
+from app.services.telegram import handle_updates, send_daily_reports, send_pending_events
 from app.sync.service import STEPS_ALL, sync_key
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -57,6 +57,11 @@ async def telegram_tick() -> None:
             log.exception("telegram tick failed")
 
 
+async def daily_telegram_report() -> None:
+    async with SessionLocal() as session:
+        await send_daily_reports(session)
+
+
 async def main() -> None:
     tz = get_settings().tz
     sched = AsyncIOScheduler(timezone=tz, job_defaults={"coalesce": True, "max_instances": 1,
@@ -70,6 +75,8 @@ async def main() -> None:
     sched.add_job(run_for_all_keys, "interval", minutes=3, args=[("fbo_invoices",)], id="fbo_invoices")
     sched.add_job(close_stale_hunts, "interval", minutes=5, id="slot_hunt_expire")
     sched.add_job(telegram_tick, "interval", seconds=5, id="telegram")
+    # Итоги дня в 21:00 по Ташкенту; если сервер был недоступен — догоняем до 23:00
+    sched.add_job(daily_telegram_report, "cron", hour=21, minute=0, id="daily_report", misfire_grace_time=7200)
     sched.start()
     log.info("worker started")
     await asyncio.Event().wait()

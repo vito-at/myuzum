@@ -97,3 +97,44 @@ async def test_telegram_flow(setup, session):  # noqa: F811
         assert owner.telegram_chat_id is None
         h = await session.get(SlotHunt, hunt["id"])
         assert h is not None
+
+
+async def test_reports_and_commands(setup, session):  # noqa: F811
+    from app.models import ApiKey
+    from app.services.telegram import send_daily_reports
+    from app.sync.service import sync_key
+
+    c, fake = setup
+    key = await session.scalar(select(ApiKey))
+    await sync_key(session, key, full=True)  # продажи из фейкового Uzum (вчера и позавчера)
+
+    tg = FakeTelegram()
+    with respx.mock(assert_all_called=False) as r:
+        r.route(host="test").pass_through()
+        r.route(host="api.telegram.org").mock(side_effect=tg.handler)
+        await c.put("/api/telegram/bot", json={"token": TOKEN})
+        code = (await c.post("/api/telegram/link")).json()["url"].split("start=")[1]
+        tg.push(555, f"/start {code}")
+        await handle_updates(session)
+        assert "/today" in tg.sent[-1]["text"]  # после привязки бот показывает команды
+
+        tg.push(555, "/week")
+        tg.push(999, "/today")  # чужой чат
+        tg.push(555, "/stock")
+        tg.push(555, "/help")
+        await handle_updates(session)
+        week, stranger, stock, help_ = tg.sent[-4:]
+        assert week["chat_id"] == 555 and "7 дней" in week["text"] and "Выручка" in week["text"]
+        assert "300 000 сум" in week["text"]  # выручка 380 000 − возвраты 80 000 — как на дашборде
+        assert "ТОП товаров" in week["text"] and "All Store" in week["text"]
+        assert stranger["chat_id"] == 999 and "не подключён" in stranger["text"]
+        assert "заказывать" in stock["text"]
+        assert "/month" in help_["text"]
+
+        # итоги дня: один раз в день, «сейчас» — без отметки дня
+        before = len(tg.sent)
+        assert await send_daily_reports(session) == 1
+        assert "Итоги дня" in tg.sent[-1]["text"] and "Пора заказывать" in tg.sent[-1]["text"]
+        assert await send_daily_reports(session) == 0
+        assert (await c.post("/api/telegram/report")).status_code == 200
+        assert len(tg.sent) == before + 2

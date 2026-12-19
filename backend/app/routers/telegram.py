@@ -7,6 +7,7 @@ from app.deps import OwnerDep, SessionDep
 from app.models import TelegramBot
 from app.security import decrypt_secret, encrypt_secret
 from app.services.telegram import LINK_TTL, TelegramError, bot_for_org, new_link_code, tg_call
+from app.services.tg_reports import daily_report
 
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 
@@ -67,6 +68,20 @@ async def link(owner: OwnerDep, session: SessionDep):
 async def unlink(owner: OwnerDep, session: SessionDep):
     owner.telegram_chat_id = None
     await session.commit()
+    return {"ok": True}
+
+
+@router.post("/report")
+async def report_now(owner: OwnerDep, session: SessionDep):
+    """Прислать итоги дня прямо сейчас (посмотреть, как выглядит отчёт)."""
+    if owner.telegram_chat_id is None:
+        raise HTTPException(400, "Telegram ещё не подключён")
+    bot = await bot_for_org(session, owner.org_id)
+    try:
+        await tg_call(decrypt_secret(bot.token_encrypted), "sendMessage", chat_id=owner.telegram_chat_id,
+                      text=await daily_report(session, owner.org_id), parse_mode="HTML")
+    except TelegramError as e:
+        raise HTTPException(502, str(e)) from e
     return {"ok": True}
 
 
