@@ -11,6 +11,9 @@ const CABINET_TAB = "https://seller.uzum.uz/*";
 const API = "https://api-seller.uzum.uz/api";
 const TICK_SECONDS = 30; // будильник Chrome — не чаще раза в 30 секунд
 const DEFAULT_FAST_POLL = 10; // внутри одного прохода проверяем слоты каждые ~10 секунд
+// Кабинет ищет слоты не «с этой секунды», а с «сейчас + 1 час» (иначе отвечает Validation failed).
+const MIN_LEAD_MS = 60 * 60 * 1000;
+const LEAD_BUFFER_MS = 2 * 60 * 1000;
 
 // --- вход в кабинет: берём токен из запросов, которые сам кабинет отправляет в API
 chrome.webRequest.onSendHeaders.addListener(
@@ -52,6 +55,7 @@ async function learn(url, body) {
   if (!m) return;
   const [, shopId, kind] = m;
   const entry = { path, body, at: Date.now() };
+  if (Number.isFinite(body.timeFrom)) entry.timeOffset = body.timeFrom - Date.now(); // насколько вперёд смотрит кабинет
   const { learned = {} } = await chrome.storage.local.get("learned");
   learned[`${shopId}|${kind}`] = entry;
   for (const id of Array.isArray(body.invoiceIds) ? body.invoiceIds : []) learned[`${shopId}|${kind}|${id}`] = entry;
@@ -152,9 +156,11 @@ async function cabinetInvoice(tabId, h, token) {
 async function checkHunt(cfg, tabId, token, h, inv, learned) {
   const tGet = template(learned, h.uzum_shop_id, "get", h.uzum_invoice_id);
   const getPath = tGet ? tGet.path : `/seller/shop/${h.uzum_shop_id}/v2/invoice/time-slot/get`;
+  const lead = Math.max(MIN_LEAD_MS, (tGet && tGet.timeOffset) || 0) + LEAD_BUFFER_MS;
+  const searchFrom = Date.now() + lead;
   const getBody = tGet
-    ? { ...tGet.body, invoiceIds: [h.uzum_invoice_id], ...("timeFrom" in tGet.body ? { timeFrom: Date.now() } : {}) }
-    : { invoiceIds: [h.uzum_invoice_id], poolSource: inv.pool, timeFrom: Date.now() };
+    ? { ...tGet.body, invoiceIds: [h.uzum_invoice_id], ...("timeFrom" in tGet.body ? { timeFrom: searchFrom } : {}) }
+    : { invoiceIds: [h.uzum_invoice_id], poolSource: inv.pool, timeFrom: searchFrom };
 
   const res = await cabinet(tabId, "POST", getPath, getBody, token);
   if (!res || !res.ok) {
