@@ -88,7 +88,7 @@ export default function SuppliesPage() {
         api<Hunt[]>("/slot-hunts"),
         api<{ configured: boolean; message: string }>("/slot-hunts/provider"),
       ]);
-      setInvoices(inv); setHunts(h); setConfigured(p.configured); setRobotMsg(p.message);
+      setInvoices(inv); setHunts(h); setConfigured(p.configured); setRobotMsg(p.message); setError(null);
     } catch (e) { setError((e as Error).message); }
   }, [filter.shopId]);
 
