@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.models import ApiKey
 from app.services.slot_hunter import expire_hunts
+from app.services.telegram import handle_updates, send_pending_events
 from app.sync.service import STEPS_ALL, sync_key
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -46,6 +47,16 @@ async def close_stale_hunts() -> None:
         await expire_hunts(session)
 
 
+async def telegram_tick() -> None:
+    """Привязка Telegram (/start <код>) и отправка уведомлений о слотах."""
+    async with SessionLocal() as session:
+        try:
+            await handle_updates(session)
+            await send_pending_events(session)
+        except Exception:  # noqa: BLE001 — сбой Telegram не должен ронять worker
+            log.exception("telegram tick failed")
+
+
 async def main() -> None:
     tz = get_settings().tz
     sched = AsyncIOScheduler(timezone=tz, job_defaults={"coalesce": True, "max_instances": 1,
@@ -58,6 +69,7 @@ async def main() -> None:
     sched.add_job(run_for_all_keys, "cron", hour=3, minute=15, args=[STEPS_ALL, True], id="nightly_full")
     sched.add_job(run_for_all_keys, "interval", minutes=15, args=[("fbo_invoices",)], id="fbo_invoices")
     sched.add_job(close_stale_hunts, "interval", minutes=5, id="slot_hunt_expire")
+    sched.add_job(telegram_tick, "interval", seconds=5, id="telegram")
     sched.start()
     log.info("worker started")
     await asyncio.Event().wait()

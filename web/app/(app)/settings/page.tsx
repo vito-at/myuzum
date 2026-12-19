@@ -172,6 +172,85 @@ function ExtensionSection() {
   );
 }
 
+type Tg = { bot_configured: boolean; bot_username: string | null; bot_error: string | null; linked: boolean };
+
+function TelegramSection() {
+  const [tg, setTg] = useState<Tg | null>(null);
+  const [token, setToken] = useState("");
+  const [link, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api<Tg>("/telegram").then(setTg).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {  // ждём, пока владелец нажмёт Start в боте
+    if (!link || tg?.linked) return;
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [link, tg?.linked, load]);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true); setError(null); setMsg(null);
+    try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  const saveBot = (e: React.FormEvent) => { e.preventDefault(); run(async () => {
+    await api("/telegram/bot", { method: "PUT", json: { token } }); setToken(""); await load();
+  }); };
+  const connect = () => run(async () => {
+    const r = await api<{ url: string }>("/telegram/link", { method: "POST" });
+    setLink(r.url);
+    window.open(r.url, "_blank", "noopener");
+  });
+
+  return (
+    <div className="card space-y-3">
+      <h2 className="font-semibold">Telegram-уведомления</h2>
+      <p className="text-sm text-slate-500">Бот напишет вам, когда робот поймает слот поставки или остановит задание.</p>
+      {!tg ? <Spinner /> : !tg.bot_configured ? (
+        <>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
+            <li>Откройте в Telegram <a className="text-brand-700 underline" href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> и отправьте команду <code>/newbot</code>.</li>
+            <li>Придумайте название (например, «Pixelon уведомления») и имя, оканчивающееся на <code>bot</code> (например, <code>pixelon_uzum_bot</code>).</li>
+            <li>BotFather пришлёт токен вида <code>123456789:AA…</code> — скопируйте его и вставьте ниже. Никому больше его не отправляйте.</li>
+          </ol>
+          <form onSubmit={saveBot} className="grid gap-2 sm:grid-cols-[1fr_auto]">
+            <input className="input" type="password" autoComplete="off" placeholder="Токен бота из @BotFather" value={token} onChange={(e) => setToken(e.target.value)} required />
+            <button className="btn-primary" disabled={busy}>{busy ? "Проверяем…" : "Подключить бота"}</button>
+          </form>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm">
+            <div>
+              Бот <a className="font-medium text-brand-700 underline" href={`https://t.me/${tg.bot_username}`} target="_blank" rel="noopener">@{tg.bot_username}</a>
+              {tg.bot_error && <div className="mt-1 text-xs text-red-600">{tg.bot_error}</div>}
+            </div>
+            <Badge tone={tg.linked ? "green" : "amber"}>{tg.linked ? "Ваш Telegram подключён" : "Telegram ещё не подключён"}</Badge>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {tg.linked ? (
+              <>
+                <button className="btn-ghost" disabled={busy} onClick={() => run(async () => { await api("/telegram/test", { method: "POST" }); setMsg("Тестовое сообщение отправлено — проверьте Telegram."); })}>Отправить тест</button>
+                <button className="btn-ghost" disabled={busy} onClick={() => run(async () => { await api("/telegram/link", { method: "DELETE" }); setLink(null); await load(); })}>Отключить уведомления</button>
+              </>
+            ) : (
+              <button className="btn-primary" disabled={busy} onClick={connect}>Подключить мой Telegram</button>
+            )}
+            <button className="btn-danger" disabled={busy} onClick={() => run(async () => { await api("/telegram/bot", { method: "DELETE" }); setLink(null); await load(); })}>Сменить бота</button>
+          </div>
+          {link && !tg.linked && (
+            <Notice tone="info">
+              В Telegram откроется ваш бот — нажмите <b>«Start»</b> (или «Запустить»). Если не открылся: <a className="underline" href={link} target="_blank" rel="noopener">открыть бота</a>. Ссылка действует 30 минут.
+            </Notice>
+          )}
+        </>
+      )}
+      <ErrorBox error={error} />
+      {msg && <Notice tone="ok">{msg}</Notice>}
+    </div>
+  );
+}
+
 function SyncSection() {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [queued, setQueued] = useState(false);
@@ -292,6 +371,7 @@ export default function SettingsPage() {
       <PageTitle title="Настройки" />
       {isOwner && <KeysSection />}
       {isOwner && <ExtensionSection />}
+      {isOwner && <TelegramSection />}
       <SyncSection />
       {isOwner && <UsersSection />}
       <PasswordSection />

@@ -42,6 +42,8 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(200), default="")
     role: Mapped[str] = mapped_column(String(20), default="manager")  # owner | manager
     telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    telegram_link_code: Mapped[str | None] = mapped_column(String(32), index=True)
+    telegram_link_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _now_col()
 
@@ -350,6 +352,7 @@ class SlotHuntEvent(Base):
     kind: Mapped[str] = mapped_column(String(30))  # created | slot_seen | booked | error | done | ...
     message: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _now_col()
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # отправлено в Telegram
 
 
 class ExtensionClient(Base):
@@ -367,4 +370,17 @@ class ExtensionClient(Base):
     message: Mapped[str | None] = mapped_column(Text)
     # форматы запросов слотов, перенятые у кабинета: {"<shop>|get": {"path", "body", "at"}, ...}
     learned: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = _now_col()
+
+
+class TelegramBot(Base):
+    """Telegram-бот продавца для уведомлений. Токен — от @BotFather, хранится зашифрованным."""
+
+    __tablename__ = "telegram_bots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
+    token_encrypted: Mapped[str] = mapped_column(Text)
+    username: Mapped[str] = mapped_column(String(64))
+    updates_offset: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _now_col()

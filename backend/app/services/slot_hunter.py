@@ -172,7 +172,7 @@ def record_change_failed(session: AsyncSession, hunt: SlotHunt, message: str) ->
 
 def record_booked(session: AsyncSession, hunt: SlotHunt, inv: FboInvoice, slot: Slot,
                   remaining_updates: int | None = None) -> None:
-    old = _fmt(inv.slot_from) if inv.slot_from else "—"
+    old = _fmt(inv.slot_from) if inv.slot_from else None
     inv.slot_from, inv.slot_to, inv.slot_status = slot.start, slot.end, "RESERVED"
     if remaining_updates is not None:
         inv.remaining_updates = remaining_updates
@@ -180,7 +180,9 @@ def record_booked(session: AsyncSession, hunt: SlotHunt, inv: FboInvoice, slot: 
         inv.remaining_updates -= 1
     hunt.status = "done"
     hunt.booked_from, hunt.booked_to = slot.start, slot.end
-    hunt.status_reason = f"Поставка №{display_number(inv)} перенесена: {old} → {_fmt(slot.start)}"
+    end = slot.end.astimezone(get_settings().tz).strftime("%H:%M")
+    hunt.status_reason = (f"Поставка №{display_number(inv)} перенесена: {old} → {_fmt(slot.start)}–{end}" if old
+                          else f"Поставка №{display_number(inv)} забронирована на {_fmt(slot.start)}–{end}")
     _event(session, hunt, "booked", hunt.status_reason)
 
 
