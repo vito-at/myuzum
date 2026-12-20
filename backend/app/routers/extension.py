@@ -16,10 +16,12 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.deps import OwnerDep, SessionDep
 from app.models import ExtensionClient, FboInvoice, Shop, SlotHunt, SlotHuntEvent
 from app.services.slot_hunter import (
     Slot,
+    allowed_intervals,
     display_number,
     pick_slot,
     precheck,
@@ -32,7 +34,7 @@ router = APIRouter(prefix="/api", tags=["extension"])
 
 ONLINE_SECONDS = 120
 POLL_SECONDS = 30
-FAST_POLL_SECONDS = 10  # внутри прохода расширение проверяет слоты так часто
+FAST_POLL_SECONDS = 3  # внутри прохода расширение проверяет слоты так часто (при ошибках само замедляется)
 ERROR_STREAK_PAUSE = 60  # ≈10 минут одинаковых ошибок кабинета → пауза задания
 
 
@@ -151,7 +153,10 @@ async def ext_hunts(ext: ExtDep, session: SessionDep):
             continue
         out.append({"hunt_id": hunt.id, "uzum_shop_id": shop.uzum_shop_id, "uzum_invoice_id": inv.uzum_invoice_id,
                     "invoice_number": display_number(inv), "stock_id": int(stock["id"]),
-                    "pool_source": stock.get("poolSource") or "FULLFILMENT"})
+                    "pool_source": stock.get("poolSource") or "FULLFILMENT",
+                    # окно задания: расширение само решает и бронирует сразу, без лишнего круга до сервера
+                    "allowed": [[_ms(a), _ms(b), _ms(c)] for a, b, c in allowed_intervals(hunt)],
+                    "current_from": _ms(inv.slot_from) if inv.slot_from else None})
     await session.commit()
     return {"hunts": out, "poll_seconds": POLL_SECONDS, "fast_poll_seconds": FAST_POLL_SECONDS}
 
@@ -203,12 +208,30 @@ async def ext_slots(hunt_id: int, body: SlotsIn, ext: ExtDep, session: SessionDe
         await session.commit()
         return {"book": None}
     hunt.error_streak = 0
+    _remember_seen(session, hunt, body.slots)
     slots = [Slot(_from_ms(s.timeFrom), _from_ms(s.timeTo)) for s in body.slots]
     chosen = pick_slot(session, hunt, inv, slots)
     await session.commit()
     if chosen is None:
         return {"book": None}
     return {"book": {"timeFrom": _ms(chosen.start), "timeTo": _ms(chosen.end)}}
+
+
+def _remember_seen(session: AsyncSession, hunt: SlotHunt, slots: list[SlotIn]) -> None:
+    """Запомнить, что кабинет показал роботу; при изменении — запись в журнал (видно, когда освобождаются слоты)."""
+    pairs = sorted([s.timeFrom, s.timeTo] for s in slots)
+    prev = (hunt.last_seen or {}).get("slots")
+    hunt.last_seen = {"at": datetime.now(UTC).isoformat(), "count": len(pairs), "slots": pairs[:10]}
+    if prev is not None and prev == pairs[:10]:
+        return
+    if not pairs:
+        msg = "Кабинет не показывает свободных слотов"
+    else:
+        tz = get_settings().tz
+        first = ", ".join(f"{_from_ms(a).astimezone(tz):%d.%m.%Y %H:%M}–{_from_ms(b).astimezone(tz):%H:%M}"
+                          for a, b in pairs[:3])
+        msg = f"Кабинет показывает свободные слоты: {first}" + (f" и ещё {len(pairs) - 3}" if len(pairs) > 3 else "")
+    session.add(SlotHuntEvent(hunt_id=hunt.id, kind="slots_seen", message=msg))
 
 
 class LearnedIn(BaseModel):

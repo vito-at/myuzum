@@ -339,6 +339,8 @@ class SlotHunt(Base):
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
     error_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # одинаковых ошибок подряд
+    # что кабинет показал роботу в последний раз: {"at", "count", "slots": [[from_ms, to_ms], ...]}
+    last_seen: Mapped[dict | None] = mapped_column(JSONB)
     booked_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     booked_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

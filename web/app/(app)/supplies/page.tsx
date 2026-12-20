@@ -12,6 +12,7 @@ type Hunt = {
   status: "active" | "paused" | "done" | "failed" | "cancelled"; status_reason: string | null; checks: number;
   last_checked_at: string | null; last_error: string | null; booked_from: string | null; created_at: string;
   invoice_number?: string | null; stock_title?: string | null; slot_from?: string | null;
+  last_seen?: { at: string; count: number; slots: [number, number][] } | null;
 };
 type Invoice = {
   id: number; shop: string; uzum_invoice_id: number; invoice_number: string; status: string | null; status_text: string | null;
@@ -57,6 +58,17 @@ function SlotCell({ inv }: { inv: Invoice }) {
       {inv.slot_to && <div className="text-xs text-slate-500">{fmtTime(inv.slot_from)} – {fmtTime(inv.slot_to)}</div>}
     </div>
   );
+}
+
+function seenText(h: Hunt) {
+  const ls = h.last_seen;
+  if (!ls) return null;
+  if (!ls.count) return "Кабинет сейчас не показывает свободных слотов";
+  const [a, b] = ls.slots[0];
+  const day = new Date(a).toLocaleDateString("ru-RU", { timeZone: TZ, day: "2-digit", month: "2-digit", year: "numeric" });
+  const tf = new Date(a).toLocaleTimeString("ru-RU", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  const tt = new Date(b).toLocaleTimeString("ru-RU", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  return `Ближайший свободный в кабинете: ${day} ${tf}–${tt}${ls.count > 1 ? ` (+${ls.count - 1})` : ""}`;
 }
 
 function windowText(h: Hunt) {
@@ -166,7 +178,7 @@ export default function SuppliesPage() {
           {isOwner ? <Link className="underline" href="/settings">Установка и ключ — в «Настройках»</Link> : null}
         </Notice>
       )}
-      {configured === true && <Notice tone="ok">Робот слотов на связи: проверяет слоты примерно каждые 10 секунд.</Notice>}
+      {configured === true && <Notice tone="ok">Робот слотов на связи: проверяет слоты примерно каждые 3 секунды.</Notice>}
       <ErrorBox error={error} />
 
       <div className="card space-y-3 p-0">
@@ -219,6 +231,7 @@ export default function SuppliesPage() {
                               <button className="text-slate-600" onClick={() => showEvents(h)}>Журнал</button>
                             </div>
                             <div className="text-xs text-slate-500">Проверок: {num(h.checks)} · {dt(h.last_checked_at)}</div>
+                            {seenText(h) && <div className="text-xs text-slate-500">{seenText(h)}</div>}
                             {(h.status === "paused" ? h.status_reason : h.last_error) && (
                               <div className="max-w-xs text-xs text-amber-700">{h.status === "paused" ? h.status_reason : h.last_error}</div>
                             )}
@@ -266,7 +279,7 @@ export default function SuppliesPage() {
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
               Сейчас: <b>{target.slot_from ? `${fmtDate(target.slot_from)} ${fmtTime(target.slot_from)}` : "время не выбрано"}</b>.
-              Робот проверяет свободные слоты примерно каждые 10 секунд и бронирует <b>самый ранний</b> подходящий.
+              Робот проверяет свободные слоты примерно каждые 3 секунды и сразу бронирует <b>самый ранний</b> подходящий.
             </p>
             <div className="grid grid-cols-2 gap-3">
               <div><label className="label">Дата с</label><input type="date" className="input" value={form.date_from} min={todayTashkent()} onChange={(e) => setForm({ ...form, date_from: e.target.value })} /></div>

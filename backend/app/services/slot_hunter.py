@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 
 from sqlalchemy import select
@@ -83,6 +83,28 @@ def change_blocker(inv: FboInvoice, now: datetime | None = None) -> str | None:
     if inv.slot_from and inv.slot_to and inv.slot_to < now and inv.slot_status != "CANCELED":
         return "Слот поставки уже прошёл — кабинет не даёт менять дату просроченной поставки"
     return None
+
+
+# ------------------------------------------------------------------ окно задания для расширения
+
+
+def allowed_intervals(hunt: SlotHunt) -> list[tuple[datetime, datetime, datetime]]:
+    """Окно задания по дням (UTC): (начало не раньше, начало раньше чем, конец не позже) — как в slot_matches."""
+    tz = get_settings().tz
+    t_from = _parse_hhmm(hunt.time_from) or time(0, 0)
+    t_to = _parse_hhmm(hunt.time_to)
+    out = []
+    d = hunt.date_from
+    while d <= hunt.date_to and len(out) < 92:
+        start_min = datetime.combine(d, t_from, tz)
+        next_midnight = datetime.combine(d + timedelta(days=1), time(0, 0), tz)
+        if t_to:
+            start_max = end_max = datetime.combine(d, t_to, tz)
+        else:
+            start_max, end_max = next_midnight, next_midnight + timedelta(days=1)
+        out.append((start_min.astimezone(UTC), start_max.astimezone(UTC), end_max.astimezone(UTC)))
+        d += timedelta(days=1)
+    return out
 
 
 # ------------------------------------------------------------------ правила выбора

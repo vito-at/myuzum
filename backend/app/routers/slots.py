@@ -21,7 +21,8 @@ def hunt_out(h: SlotHunt) -> dict:
     return {"id": h.id, "invoice_id": h.invoice_id, "date_from": h.date_from, "date_to": h.date_to,
             "time_from": h.time_from, "time_to": h.time_to, "status": h.status, "status_reason": h.status_reason,
             "checks": h.checks, "last_checked_at": h.last_checked_at, "last_error": h.last_error,
-            "booked_from": h.booked_from, "booked_to": h.booked_to, "created_at": h.created_at}
+            "booked_from": h.booked_from, "booked_to": h.booked_to, "created_at": h.created_at,
+            "last_seen": h.last_seen}
 
 
 async def _invoice(session, org_id: int, invoice_id: int) -> FboInvoice:

@@ -39,8 +39,14 @@ async def test_extension_flow(setup, session):  # noqa: F811
                                                   "date_to": str(target)})).json()
 
     tasks = (await c.get("/api/ext/hunts", headers=H)).json()["hunts"]
-    assert tasks == [{"hunt_id": hunt["id"], "uzum_shop_id": 1001, "uzum_invoice_id": 3001,
-                      "invoice_number": "110003001", "stock_id": 1, "pool_source": "FULLFILMENT"}]
+    task = tasks[0]
+    assert {k: task[k] for k in ("hunt_id", "uzum_shop_id", "uzum_invoice_id", "invoice_number", "stock_id",
+                                 "pool_source")} == {"hunt_id": hunt["id"], "uzum_shop_id": 1001,
+                                                     "uzum_invoice_id": 3001, "invoice_number": "110003001",
+                                                     "stock_id": 1, "pool_source": "FULLFILMENT"}
+    # окно для расширения: один день, целиком (00:00 → 00:00 след. дня), конец — до конца следующих суток
+    assert len(task["allowed"]) == 1 and task["allowed"][0][0] == ms(target, 0)
+    assert task["allowed"][0][1] - task["allowed"][0][0] == 24 * 3600 * 1000 and task["current_from"]
 
     # слотов в окне нет
     other = today + timedelta(days=4)
@@ -75,7 +81,13 @@ async def test_extension_flow(setup, session):  # noqa: F811
     assert fi.remaining_updates == 2 and int(fi.slot_from.timestamp() * 1000) == ms(target, 9)
     kinds = [e.kind for e in (await session.scalars(select(SlotHuntEvent).where(
         SlotHuntEvent.hunt_id == hunt["id"]).order_by(SlotHuntEvent.id))).all()]
-    assert kinds == ["created", "slot_seen", "error", "booked"]
+    # slots_seen — только при изменении того, что показывает кабинет
+    assert kinds == ["created", "slots_seen", "slots_seen", "slot_seen", "error", "booked"]
+    seen = [e.message for e in (await session.scalars(select(SlotHuntEvent).where(
+        SlotHuntEvent.hunt_id == hunt["id"], SlotHuntEvent.kind == "slots_seen").order_by(SlotHuntEvent.id))).all()]
+    assert "свободные слоты" in seen[0] and "и ещё" not in seen[0]
+    listed = next(x for x in (await c.get("/api/slot-hunts")).json() if x["id"] == hunt["id"])
+    assert listed["last_seen"]["count"] == 2
     assert (await c.get("/api/ext/hunts", headers=H)).json()["hunts"] == []
 
     # чужое задание недоступно; лимит изменений закрывает задание
@@ -156,4 +168,4 @@ async def test_learned_formats(setup, session):  # noqa: F811
     bad = await c.post("/api/ext/learned", headers=H, json={"shop_id": 1, "kind": "x", "path": "/other", "body": {}})
     assert bad.status_code == 400
     tasks = (await c.get("/api/ext/hunts", headers=H)).json()
-    assert tasks["fast_poll_seconds"] == 10
+    assert tasks["fast_poll_seconds"] == 3

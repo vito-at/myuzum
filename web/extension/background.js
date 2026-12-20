@@ -10,7 +10,8 @@ const DEFAULT_SERVER = "https://uzum.orienttravel.uz";
 const CABINET_TAB = "https://seller.uzum.uz/*";
 const API = "https://api-seller.uzum.uz/api";
 const TICK_SECONDS = 30; // будильник Chrome — не чаще раза в 30 секунд
-const DEFAULT_FAST_POLL = 10; // внутри одного прохода проверяем слоты каждые ~10 секунд
+const DEFAULT_FAST_POLL = 3; // внутри одного прохода проверяем слоты каждые ~3 секунды
+const SLOW_POLL = 15; // если кабинет ругается (429/5xx/сеть) — до конца прохода проверяем реже
 // Кабинет ищет слоты не «с этой секунды», а с «сейчас + 1 час» (иначе отвечает Validation failed).
 const MIN_LEAD_MS = 60 * 60 * 1000;
 const LEAD_BUFFER_MS = 2 * 60 * 1000;
@@ -157,7 +158,9 @@ async function checkHunt(cfg, tabId, token, h, inv, learned) {
   const tGet = template(learned, h.uzum_shop_id, "get", h.uzum_invoice_id);
   const getPath = tGet ? tGet.path : `/seller/shop/${h.uzum_shop_id}/v2/invoice/time-slot/get`;
   const lead = Math.max(MIN_LEAD_MS, (tGet && tGet.timeOffset) || 0) + LEAD_BUFFER_MS;
-  const searchFrom = Date.now() + lead;
+  // ищем от начала окна задания, если оно позже «сейчас + 1 час»: свободный слот до окна не заслонит нужный
+  const windowStart = Array.isArray(h.allowed) && h.allowed.length ? h.allowed[0][0] : 0;
+  const searchFrom = Math.max(Date.now() + lead, windowStart);
   const getBody = tGet
     ? { ...tGet.body, invoiceIds: [h.uzum_invoice_id], ...("timeFrom" in tGet.body ? { timeFrom: searchFrom } : {}) }
     : { invoiceIds: [h.uzum_invoice_id], poolSource: inv.pool, timeFrom: searchFrom };
@@ -172,6 +175,7 @@ async function checkHunt(cfg, tabId, token, h, inv, learned) {
     const sent = ` [запрос: ${JSON.stringify(getBody)}${inv.found ? "" : "; поставка не найдена в списке кабинета"}]`;
     await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`,
       { error: `HTTP ${status} ${res ? res.text : ""}${sent}${hint}`.trim(), ...inv.info });
+    if (status === 0 || status === 429 || status >= 500) h.slowDown = true;
     return false;
   }
   const payload = res.body && res.body.payload;
@@ -179,9 +183,21 @@ async function checkHunt(cfg, tabId, token, h, inv, learned) {
   const slots = raw
     .filter((s) => s && Number.isFinite(s.timeFrom) && Number.isFinite(s.timeTo))
     .map((s) => ({ timeFrom: s.timeFrom, timeTo: s.timeTo }));
-  const decision = await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots, ...inv.info });
-  if (decision.closed) return true;
-  if (!decision.book) return false;
+  // Решаем на месте: самый ранний слот внутри окна, отличный от текущего — и сразу бронируем,
+  // а серверу сообщаем уже после (так быстрее на круг до сервера, когда слот живёт секунды).
+  const current = inv.info.current_from || h.current_from;
+  const local = (h.allowed || []).length
+    ? slots.filter((s) => s.timeFrom !== current && h.allowed.some(([a, b, c]) => a <= s.timeFrom && s.timeFrom < b && s.timeTo <= c))
+      .sort((x, y) => x.timeFrom - y.timeFrom)[0]
+    : null;
+  let decision;
+  if (local) {
+    decision = { book: local };
+  } else {
+    decision = await server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots, ...inv.info });
+    if (decision.closed) return true;
+    if (!decision.book) return false;
+  }
 
   // формат переноса: перенятый у кабинета для этой поставки, для магазина или стандартный
   const tSetOwn = learned[`${h.uzum_shop_id}|set|${h.uzum_invoice_id}`];
@@ -204,6 +220,7 @@ async function checkHunt(cfg, tabId, token, h, inv, learned) {
   const r = own && own.timeSlotReservation;
   if (r && r.timeFrom === decision.book.timeFrom) {
     await server(cfg, `/api/ext/hunts/${h.hunt_id}/result`, { ok: true, timeFrom: r.timeFrom, timeTo: r.timeTo });
+    if (local) server(cfg, `/api/ext/hunts/${h.hunt_id}/slots`, { slots, ...inv.info }).catch(() => {});
     const when = new Date(r.timeFrom).toLocaleString("ru-RU", { timeZone: "Asia/Tashkent", dateStyle: "short", timeStyle: "short" });
     notify("Поставка перенесена", `Поставка №${h.invoice_number || h.uzum_invoice_id} → ${when}`);
     return true;
@@ -241,7 +258,7 @@ async function tick() {
     }
 
     const resp = await server(cfg, "/api/ext/hunts");
-    const fast = Math.max(5, resp.fast_poll_seconds || DEFAULT_FAST_POLL) * 1000;
+    let pause = Math.max(2, resp.fast_poll_seconds || DEFAULT_FAST_POLL) * 1000;
     let active = resp.hunts;
     const invoices = new Map();
     for (const h of active) {
@@ -263,9 +280,10 @@ async function tick() {
         const done = await checkHunt(cfg, tab.id, cabinetToken, h, inv, learned);
         if (!done) still.push(h);
       }
+      if (still.some((h) => h.slowDown)) pause = SLOW_POLL * 1000;
       active = still;
-      if (Date.now() - started + fast > (TICK_SECONDS - 3) * 1000) break;
-      await sleep(fast);
+      if (Date.now() - started + pause > (TICK_SECONDS - 2) * 1000) break;
+      await sleep(pause);
     }
   } catch (e) {
     await setStatus({ level: "error", message: String(e.message || e) });
