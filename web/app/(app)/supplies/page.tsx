@@ -74,6 +74,7 @@ export default function SuppliesPage() {
   const [robotMsg, setRobotMsg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<Invoice | null>(null);
+  const [editing, setEditing] = useState<Hunt | null>(null);
   const [form, setForm] = useState({ date_from: "", date_to: "", time_from: "", time_to: "" });
   const [formError, setFormError] = useState<string | null>(null);
   const [events, setEvents] = useState<{ hunt: Hunt; items: Event[] } | null>(null);
@@ -102,7 +103,20 @@ export default function SuppliesPage() {
     finally { setRefreshing(false); }
   }
 
+  function openEdit(inv: Invoice, h: Hunt) {
+    setFormError(null);
+    setForm({ date_from: h.date_from, date_to: h.date_to, time_from: h.time_from ?? "", time_to: h.time_to ?? "" });
+    setEditing(h);
+    setTarget(inv);
+  }
+
+  function closeModal() {
+    setTarget(null);
+    setEditing(null);
+  }
+
   function openHunt(inv: Invoice) {
+    setEditing(null);
     const t = todayTashkent();
     setFormError(null);
     setForm({ date_from: t, date_to: addDays(t, 3), time_from: "", time_to: "" });
@@ -113,8 +127,10 @@ export default function SuppliesPage() {
     if (!target) return;
     setFormError(null);
     try {
-      await api("/slot-hunts", { method: "POST", json: { invoice_id: target.id, ...form, time_from: form.time_from || null, time_to: form.time_to || null } });
-      setTarget(null);
+      const window = { ...form, time_from: form.time_from || null, time_to: form.time_to || null };
+      if (editing) await api(`/slot-hunts/${editing.id}`, { method: "PUT", json: window });
+      else await api("/slot-hunts", { method: "POST", json: { invoice_id: target.id, ...window } });
+      closeModal();
       await load();
     } catch (e) { setFormError((e as Error).message); }
   }
@@ -198,6 +214,7 @@ export default function SuppliesPage() {
                               {h.status === "active"
                                 ? <button className="text-brand-700" onClick={() => setStatus(h, "paused")}>Пауза</button>
                                 : <button className="text-brand-700" onClick={() => setStatus(h, "active")}>Возобновить</button>}
+                              <button className="text-brand-700" onClick={() => openEdit(i, h)}>Изменить</button>
                               <button className="text-red-600" onClick={() => setStatus(h, "cancelled")}>Отменить</button>
                               <button className="text-slate-600" onClick={() => showEvents(h)}>Журнал</button>
                             </div>
@@ -244,7 +261,7 @@ export default function SuppliesPage() {
         </div>
       )}
 
-      <Modal open={!!target} onClose={() => setTarget(null)} title={`Ловить слот — поставка №${target?.invoice_number ?? ""}`}>
+      <Modal open={!!target} onClose={closeModal} title={`${editing ? "Изменить задание" : "Ловить слот"} — поставка №${target?.invoice_number ?? ""}`}>
         {target && (
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
@@ -257,11 +274,12 @@ export default function SuppliesPage() {
               <div><label className="label">Время с (необязательно)</label><input type="time" className="input" value={form.time_from} onChange={(e) => setForm({ ...form, time_from: e.target.value })} /></div>
               <div><label className="label">Время до (необязательно)</label><input type="time" className="input" value={form.time_to} onChange={(e) => setForm({ ...form, time_to: e.target.value })} /></div>
             </div>
-            {target.remaining_updates !== null && target.slot_from && (
+            {editing && <Notice tone="info">Задание продолжит работу с новыми датами — счётчик проверок и журнал сохранятся.</Notice>}
+            {!editing && target.remaining_updates !== null && target.slot_from && (
               <Notice tone="info">Uzum разрешает изменить эту поставку ещё {target.remaining_updates} раз — робот потратит одно изменение.</Notice>
             )}
             <ErrorBox error={formError} />
-            <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => setTarget(null)}>Отмена</button><button className="btn-primary" onClick={createHunt}>Запустить</button></div>
+            <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={closeModal}>Отмена</button><button className="btn-primary" onClick={createHunt}>{editing ? "Сохранить" : "Запустить"}</button></div>
           </div>
         )}
       </Modal>

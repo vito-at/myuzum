@@ -227,3 +227,27 @@ async def test_refresh_invoices_closes_cancelled(setup, session):
     h = await session.get(SlotHunt, hunt["id"])
     await session.refresh(h)
     assert h.status == "failed" and "отменена" in h.status_reason
+
+
+async def test_edit_hunt_window(setup, session):
+    c, fake = setup
+    inv = (await c.get("/api/fbo/invoices")).json()[0]
+    today = datetime.now(TZ).date()
+    hunt = (await c.post("/api/slot-hunts", json={"invoice_id": inv["id"], "date_from": str(today),
+                                                  "date_to": str(today + timedelta(days=1))})).json()
+    new = {"date_from": str(today + timedelta(days=2)), "date_to": str(today + timedelta(days=4)),
+           "time_from": "09:00", "time_to": "13:00"}
+    r = await c.put(f"/api/slot-hunts/{hunt['id']}", json=new)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == hunt["id"] and r.json()["status"] == "active"
+    assert r.json()["date_from"] == new["date_from"] and r.json()["time_to"] == "13:00"
+    events = (await c.get(f"/api/slot-hunts/{hunt['id']}/events")).json()
+    assert events[0]["kind"] == "edited" and "→" in events[0]["message"]
+
+    bad = await c.put(f"/api/slot-hunts/{hunt['id']}", json={**new, "date_to": str(today)})
+    assert bad.status_code == 400
+    # на паузе — можно; завершённое — нельзя
+    await c.patch(f"/api/slot-hunts/{hunt['id']}", json={"status": "paused"})
+    assert (await c.put(f"/api/slot-hunts/{hunt['id']}", json=new)).json()["status"] == "paused"
+    await c.patch(f"/api/slot-hunts/{hunt['id']}", json={"status": "cancelled"})
+    assert (await c.put(f"/api/slot-hunts/{hunt['id']}", json=new)).status_code == 400

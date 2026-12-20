@@ -75,8 +75,7 @@ async def refresh_invoices(user: UserDep, session: SessionDep):
     return {"updated": updated}
 
 
-class HuntIn(BaseModel):
-    invoice_id: int
+class WindowIn(BaseModel):
     date_from: date
     date_to: date
     time_from: str | None = None
@@ -90,6 +89,24 @@ class HuntIn(BaseModel):
         if not HHMM.match(v):
             raise ValueError("Время в формате ЧЧ:ММ")
         return v
+
+
+class HuntIn(WindowIn):
+    invoice_id: int
+
+
+def _window_text(date_from: date, date_to: date, time_from: str | None, time_to: str | None) -> str:
+    w = f"{date_from:%d.%m}–{date_to:%d.%m}"
+    if time_from or time_to:
+        w += f", {time_from or '00:00'}–{time_to or '24:00'}"
+    return w
+
+
+def _check_window(body: WindowIn) -> None:
+    if body.date_from > body.date_to:
+        raise HTTPException(400, "Дата «с» позже даты «по»")
+    if body.time_from and body.time_to and body.time_from >= body.time_to:
+        raise HTTPException(400, "Время «с» должно быть раньше времени «до»")
 
 
 @router.get("/slot-hunts/provider")
@@ -116,10 +133,7 @@ async def list_hunts(user: UserDep, session: SessionDep):
 @router.post("/slot-hunts")
 async def create_hunt(body: HuntIn, user: UserDep, session: SessionDep):
     inv = await _invoice(session, user.org_id, body.invoice_id)
-    if body.date_from > body.date_to:
-        raise HTTPException(400, "Дата «с» позже даты «по»")
-    if body.time_from and body.time_to and body.time_from >= body.time_to:
-        raise HTTPException(400, "Время «с» должно быть раньше времени «до»")
+    _check_window(body)
     if blocker := change_blocker(inv):
         raise HTTPException(400, blocker)
     # одно активное задание на поставку: старое отменяем
@@ -130,10 +144,27 @@ async def create_hunt(body: HuntIn, user: UserDep, session: SessionDep):
                  time_from=body.time_from, time_to=body.time_to, created_by=user.id)
     session.add(h)
     await session.flush()
-    window = f"{body.date_from:%d.%m}–{body.date_to:%d.%m}"
-    if body.time_from or body.time_to:
-        window += f", {body.time_from or '00:00'}–{body.time_to or '24:00'}"
+    window = _window_text(body.date_from, body.date_to, body.time_from, body.time_to)
     session.add(SlotHuntEvent(hunt_id=h.id, kind="created", message=f"Задание создано: ищем слот {window}"))
+    await session.commit()
+    return hunt_out(h)
+
+
+@router.put("/slot-hunts/{hunt_id}")
+async def edit_hunt(hunt_id: int, body: WindowIn, user: UserDep, session: SessionDep):
+    """Изменить окно дат/времени у активного задания или задания на паузе — без отмены."""
+    h = await session.get(SlotHunt, hunt_id)
+    if not h or h.org_id != user.org_id:
+        raise HTTPException(404, "Задание не найдено")
+    if h.status not in ("active", "paused"):
+        raise HTTPException(400, "Задание уже завершено — создайте новое")
+    _check_window(body)
+    old = _window_text(h.date_from, h.date_to, h.time_from, h.time_to)
+    new = _window_text(body.date_from, body.date_to, body.time_from, body.time_to)
+    h.date_from, h.date_to, h.time_from, h.time_to = body.date_from, body.date_to, body.time_from, body.time_to
+    h.last_error, h.error_streak = None, 0
+    if old != new:
+        session.add(SlotHuntEvent(hunt_id=h.id, kind="edited", message=f"Цель изменена: {old} → {new}"))
     await session.commit()
     return hunt_out(h)
 
