@@ -13,7 +13,7 @@ const C_PROFIT = "#f47230";
 
 type Summary = {
   revenue: number; returns_amount: number; net_revenue: number; commission: number; logistics: number;
-  cogs?: number; returns_cogs?: number; expenses_uzum: number; expenses_manual: number; gross_profit?: number;
+  cogs?: number; returns_cogs?: number; to_withdraw?: number; expenses_uzum: number; expenses_manual: number; gross_profit?: number;
   net_profit?: number; margin?: number | null; orders: number; cancelled_orders: number; units: number;
   returned_units: number; avg_check: number; missing_cost_units?: number; estimated_cost_units?: number;
   not_issued_units: number; not_issued_amount: number;
@@ -193,14 +193,19 @@ export default function DashboardPage() {
 
             <div className="card">
               <h2 className="mb-2 font-semibold">{isOwner ? "Из чего складывается прибыль" : "Расходы"}</h2>
-              <PnlRow label="Выручка" value={s.revenue} />
-              <PnlRow label="Возвраты" value={s.returns_amount} minus />
+              <PnlRow label="Выручка (Uzum уже вычел возвраты и отмены)" value={s.revenue} />
               <PnlRow label="Комиссия Uzum" value={s.commission} minus />
               <PnlRow label="Логистика" value={s.logistics} minus />
-              {isOwner && s.cogs !== undefined && <PnlRow label="Себестоимость (за вычетом возвратов)" value={(s.cogs ?? 0) - (s.returns_cogs ?? 0)} minus />}
+              {isOwner && s.cogs !== undefined && <PnlRow label="Себестоимость" value={s.cogs ?? 0} minus />}
               {isOwner && <PnlRow label="Валовая прибыль" value={s.gross_profit} strong />}
               {data.expenses.map((e) => <PnlRow key={e.key} label={e.label} value={e.amount} minus />)}
               {isOwner && <PnlRow label="Чистая прибыль" value={s.net_profit} strong />}
+              {s.to_withdraw !== undefined && (
+                <p className="mt-3 border-t pt-2 text-xs text-slate-500">
+                  Для сверки: «К выводу» по этим заказам в Uzum — {money(s.to_withdraw)} (выручка − комиссия − логистика).
+                  Возвраты за период: {num(s.returned_units)} шт. на {money(s.returns_amount)} — справочно, в выручке уже учтены.
+                </p>
+              )}
             </div>
           </div>
 

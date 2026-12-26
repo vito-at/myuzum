@@ -96,7 +96,8 @@ async def recompute_for_skus(session: AsyncSession, sku_ids: list[int] | None = 
         )).scalars().all()
 
         lots = [Lot(it.id, it.qty, it.landed_unit_cost) for it in items]
-        units = [SaleUnits(s.id, max(0, s.qty - s.qty_cancelled), s.qty_returned) for s in sales]
+        # amount у Uzum уже за вычетом возвратов: возвращённые штуки не списаны и лежат на складе
+        units = [SaleUnits(s.id, max(0, s.qty - s.qty_cancelled), 0) for s in sales]
         costs, left = allocate(lots, units)
         for s in sales:
             c = costs[s.id]

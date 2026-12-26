@@ -105,14 +105,15 @@ async def test_full_mvp_flow(owner_client, session, fake):
     assert r.status_code == 200, r.text
     d = r.json()
     s = d["summary"]
-    assert s["revenue"] == 2 * 100000 + 80000 + 2 * 50000
+    assert s["revenue"] == 2 * 100000 + 2 * 50000  # amount у Uzum уже без возвратов
     assert s["returns_amount"] == 80000
-    assert s["commission"] == 55000 and s["logistics"] == 18000
-    assert s["cogs"] == 91000 + 30000 and s["returns_cogs"] == 30000
-    assert s["gross_profit"] == 380000 - 80000 - 55000 - 18000 - (121000 - 30000)
+    assert s["commission"] == 40000 and s["logistics"] == 18000
+    assert s["cogs"] == 91000
+    assert s["net_revenue"] == 300000  # возвраты справочно, повторно не вычитаются
+    assert s["gross_profit"] == 300000 - 40000 - 18000 - 91000
     assert s["expenses_uzum"] == 25000  # REFUNDED не учитывается
     assert s["expenses_manual"] == 12000
-    assert s["net_profit"] == 136000 - 25000 - 12000
+    assert s["net_profit"] == 151000 - 25000 - 12000
     assert s["orders"] == 3 and s["cancelled_orders"] == 1
     assert s["not_issued_units"] == 2 and s["not_issued_amount"] == 100000
     assert s["missing_cost_units"] == 2
@@ -130,7 +131,7 @@ async def test_full_mvp_flow(owner_client, session, fake):
     pix = next(x["id"] for x in shops if x["name"] == "Pixelon")
     d1 = (await c.get("/api/dashboard", params={"shop_id": pix, "date_from": str(today - timedelta(days=6)),
                                                 "date_to": str(today)})).json()
-    assert d1["summary"]["revenue"] == 280000
+    assert d1["summary"]["revenue"] == 200000
     assert d1["summary"]["expenses_manual"] == 0  # общий расход не относится к магазину
 
     # --- остатки и прогноз

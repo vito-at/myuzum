@@ -80,14 +80,17 @@ class Totals:
     cancelled_orders: set = field(default_factory=set)
     not_issued_units: int = 0
     not_issued_amount: int = 0
+    to_withdraw: int = 0  # «К выводу» по данным Uzum — для сверки с кабинетом
 
     @property
     def net_revenue(self) -> int:
-        return self.revenue - self.returns_amount
+        # Uzum отдаёт количество (amount) уже за вычетом возвратов и отмен — выручка уже «чистая»,
+        # возвраты показываем справочно и повторно не вычитаем.
+        return self.revenue
 
     @property
     def gross_profit(self) -> int:
-        return (self.net_revenue - self.commission - self.logistics - (self.cogs - self.returns_cogs))
+        return self.net_revenue - self.commission - self.logistics - self.cogs
 
     @property
     def net_profit(self) -> int:
@@ -98,7 +101,7 @@ class Totals:
         return {
             "revenue": self.revenue, "returns_amount": self.returns_amount, "net_revenue": nr,
             "commission": self.commission, "logistics": self.logistics, "cogs": self.cogs,
-            "returns_cogs": self.returns_cogs, "expenses_uzum": self.expenses_uzum,
+            "returns_cogs": self.returns_cogs, "expenses_uzum": self.expenses_uzum, "to_withdraw": self.to_withdraw,
             "expenses_manual": self.expenses_manual, "gross_profit": self.gross_profit,
             "net_profit": self.net_profit,
             "margin": round(self.net_profit / nr, 4) if nr else None,
@@ -111,15 +114,40 @@ class Totals:
         }
 
 
+def is_order_logistics(e: UzumExpense) -> bool:
+    """Списание/возврат логистики по конкретному заказу: эта сумма уже есть в самом заказе."""
+    text = f"{e.source or ''} {e.name or ''}".lower()
+    return "логист" in text and "по заказу" in text
+
+
 def shipped_units(s: Sale) -> int:
     return 0 if s.status == "CANCELED" else max(0, s.qty - s.qty_cancelled)
 
 
+def uzum_purchase_price(s: Sale) -> int:
+    """Себестоимость, которую продавец указал в карточке Uzum (purchasePrice), за штуку."""
+    try:
+        return max(0, int((s.raw or {}).get("purchasePrice") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def sale_cogs(s: Sale) -> tuple[int | None, bool]:
+    """(себестоимость продажи, оценочная ли). Партии — в приоритете; иначе цена из карточки Uzum."""
+    if s.cogs_uzs is not None:
+        return s.cogs_uzs, bool(s.cogs_estimated)
+    pp = uzum_purchase_price(s)
+    if pp:
+        return pp * shipped_units(s), True
+    return None, False
+
+
 def unit_cogs(s: Sale) -> int | None:
     sh = shipped_units(s)
-    if s.cogs_uzs is None or sh == 0:
+    cogs, _ = sale_cogs(s)
+    if cogs is None or sh == 0:
         return None
-    return round(s.cogs_uzs / sh)
+    return round(cogs / sh)
 
 
 async def resolve_shops(session: AsyncSession, org_id: int, shop_id: int | None) -> list[Shop]:
@@ -172,20 +200,23 @@ async def compute(session: AsyncSession, org_id: int, shop_id: int | None, d_fro
         d = local_date(s.sale_at)
         targets = (total, buckets[bucket_of(d, granularity)], per_shop[s.shop_id])
         sh = shipped_units(s)
-        if sh == 0:
+        if s.status == "CANCELED":
             for t in targets:
                 if s.uzum_order_id:
                     t.cancelled_orders.add(s.uzum_order_id)
             continue
+        # sh может быть 0 у полностью возвращённого заказа: выручки нет, но логистику Uzum удерживает
         revenue = s.seller_price * sh
-        missing = sh if s.cogs_uzs is None else 0
-        estimated = sh if s.cogs_estimated else 0
-        not_issued = max(0, sh - s.qty_returned) if s.issued_at is None else 0
+        cogs, is_est = sale_cogs(s)
+        missing = sh if cogs is None else 0
+        estimated = sh if is_est else 0
+        not_issued = sh if s.issued_at is None else 0
         for t in targets:
             t.revenue += revenue
             t.commission += s.commission
             t.logistics += s.logistic_fee
-            t.cogs += s.cogs_uzs or 0
+            t.to_withdraw += s.seller_profit or 0
+            t.cogs += cogs or 0
             t.units += sh
             t.missing_cost_units += missing
             t.estimated_cost_units += estimated
@@ -198,7 +229,7 @@ async def compute(session: AsyncSession, org_id: int, shop_id: int | None, d_fro
         row["revenue"] += revenue
         row["commission"] += s.commission
         row["logistics"] += s.logistic_fee
-        row["cogs"] += s.cogs_uzs or 0
+        row["cogs"] += cogs or 0
         row["missing_cost_units"] += missing
 
     # --- возвраты по дате возврата
@@ -206,14 +237,12 @@ async def compute(session: AsyncSession, org_id: int, shop_id: int | None, d_fro
         select(SaleReturn, Sale).join(Sale, Sale.id == SaleReturn.sale_id)
         .where(Sale.shop_id.in_(shop_ids), SaleReturn.return_at >= start, SaleReturn.return_at < end)
     )).all()
-    # Возврат вычитаем, только если продажа была засчитана в выручку: отменённые до получения заказы
-    # Uzum тоже помечает «возвращёнными», но выручки по ним не было — вычитать нечего.
-    returned_so_far: dict[int, int] = defaultdict(int)
+    # Справочно: из выручки возвраты уже исключены самим Uzum (amount — чистое количество).
+    # Отменённые до получения заказы Uzum тоже помечает «возвратом» — их не показываем.
     for r, s in sorted(returns, key=lambda x: x[0].return_at):
-        qty = min(r.qty, shipped_units(s) - returned_so_far[s.id])
-        if qty <= 0:
+        qty = r.qty
+        if s.status == "CANCELED" or qty <= 0:
             continue
-        returned_so_far[s.id] += qty
         d = local_date(r.return_at)
         amount = s.seller_price * qty
         uc = unit_cogs(s)
@@ -234,6 +263,8 @@ async def compute(session: AsyncSession, org_id: int, shop_id: int | None, d_fro
     )).all()
     for e in exps:
         if (e.status or "").upper() in EXCLUDED_EXPENSE_STATUSES:
+            continue
+        if is_order_logistics(e):  # уже учтена в заказе (logisticDeliveryFee) — не считаем дважды
             continue
         amount = -e.amount_uzs if (e.type or "").upper() == "INCOME" else e.amount_uzs
         d = local_date(e.service_at)
@@ -283,8 +314,8 @@ def _result(total, buckets, per_shop, per_item, expenses_by_cat, shops, d_from, 
 
     items = []
     for row in per_item.values():
-        nr = row["revenue"] - row["returns_amount"]
-        profit = nr - row["commission"] - row["logistics"] - (row["cogs"] - row["returns_cogs"])
+        nr = row["revenue"]
+        profit = nr - row["commission"] - row["logistics"] - row["cogs"]
         items.append({**row, "net_revenue": nr, "profit": profit,
                       "margin": round(profit / nr, 4) if nr else None})
     items.sort(key=lambda x: x["profit"], reverse=True)

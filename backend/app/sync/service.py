@@ -267,7 +267,7 @@ async def _upsert_sales(session: AsyncSession, items: list[dict], by_uzum: dict[
             sku_title=it.get("skuTitle"), product_title=it.get("productTitle"),
             seller_sku_code=it.get("sellerSkuCode"), status=it.get("status") or "PROCESSING",
             sale_at=sale_at, issued_at=issued_at,
-            seller_price=it.get("sellerPrice") or 0, qty=it.get("amount") or 0,
+            seller_price=it.get("sellPrice") or it.get("sellerPrice") or 0, qty=it.get("amount") or 0,
             qty_returned=it.get("amountReturns") or 0, qty_cancelled=int(it.get("cancelled") or 0),
             commission=it.get("commission") or 0, logistic_fee=it.get("logisticDeliveryFee") or 0,
             seller_profit=it.get("sellerProfit"), withdrawn_profit=it.get("withdrawnProfit"),
@@ -280,7 +280,8 @@ async def _upsert_sales(session: AsyncSession, items: list[dict], by_uzum: dict[
             index_elements=[Sale.shop_id, Sale.uzum_item_id], set_=update).returning(Sale.id))).scalar_one()
 
         prev = existing.get((shop.id, it["id"]))
-        new_ret = values["qty_returned"]
+        # «Отменён до получения» Uzum тоже пишет в amountReturns, но это не возврат
+        new_ret = 0 if values["status"] == "CANCELED" else values["qty_returned"]
         if prev is None and new_ret > 0:
             session.add(SaleReturn(sale_id=sale_id, qty=new_ret, return_at=max(issued_at or sale_at, sale_at),
                                    date_source="initial", cause=values["return_cause"]))
