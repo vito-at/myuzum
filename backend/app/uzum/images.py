@@ -16,7 +16,10 @@ def uzum_image(value) -> str | None:
         return None
     v = value.strip()
     if v.startswith(("http://", "https://")):
-        return v.replace("http://", "https://", 1)
+        v = v.replace("http://", "https://", 1)
+        # https://images.uzum.uz/<ключ> без размера картинки не открывается — добавляем original.jpg
+        m = re.fullmatch(r"https://images\.uzum\.uz/([a-z0-9]{12,40})/?", v, re.I)
+        return f"{CDN}/{m.group(1)}/original.jpg" if m else v
     if v.startswith("//"):
         return "https:" + v
     if _KEY.match(v):
