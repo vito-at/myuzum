@@ -123,6 +123,9 @@ export default function DashboardPage() {
       <PageTitle title="Дашборд">
         <ShopSelect />
         <PeriodFilter />
+        <a className="btn-ghost whitespace-nowrap" href={`/api/export.xlsx${qs({ shop_id: filter.shopId, date_from: filter.from, date_to: filter.to })}`}>
+          ⬇ Excel
+        </a>
       </PageTitle>
 
       {shops.length === 0 && (
@@ -137,7 +140,7 @@ export default function DashboardPage() {
             <Notice>У {num(s.missing_cost_units)} шт. проданных товаров нет себестоимости, поэтому прибыль завышена. <Link className="underline" href="/batches">Добавьте партии</Link>.</Notice>
           )}
           {isOwner && (s.estimated_cost_units ?? 0) > 0 && (
-            <Notice tone="info">Для {num(s.estimated_cost_units)} шт. партии закончились — себестоимость взята по последней партии.</Notice>
+            <Notice tone="info">Для {num(s.estimated_cost_units)} шт. себестоимость оценочная: партий нет или они закончились, поэтому взята цена последней партии или себестоимость из карточки товара в Uzum.</Notice>
           )}
 
           <div className={`grid grid-cols-2 gap-3 lg:grid-cols-4 ${loading ? "opacity-60" : ""}`}>

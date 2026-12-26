@@ -1,9 +1,11 @@
 """Сквозной сценарий MVP: ключ → синк → партии → дашборд → остатки → проблемные заказы."""
+import io
 from datetime import timedelta
 
 import httpx
 import pytest
 import respx
+from openpyxl import load_workbook
 from sqlalchemy import select
 
 from app.cli import create_owner
@@ -167,6 +169,22 @@ async def test_full_mvp_flow(owner_client, session, fake):
         assert all("profit" not in x for x in md["products"])
         assert (await m.get("/api/batches")).status_code == 403
         assert "unit_cost" not in (await m.get("/api/stock")).json()[0]
+        mx = await m.get("/api/export.xlsx")
+        assert mx.status_code == 200
+        mwb = load_workbook(io.BytesIO(mx.content))
+        mtext = " ".join(str(c.value) for ws in mwb for row in ws.iter_rows() for c in row if c.value)
+        assert "Чистая прибыль" not in mtext and "Себестоимость" not in mtext and "Выручка" in mtext
+
+    # --- экспорт в Excel (владелец)
+    x = await c.get("/api/export.xlsx", params={"date_from": str(today - timedelta(days=6)), "date_to": str(today)})
+    assert x.status_code == 200 and "spreadsheetml" in x.headers["content-type"]
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb.sheetnames == ["Сводка", "По дням", "Товары", "Расходы", "Остатки", "Зависшие FBS", "Отмены",
+                             "Возвраты", "Не выдано"]
+    summary = {r[0]: r[1] for r in wb["Сводка"].iter_rows(values_only=True) if r and r[0]}
+    assert summary["Выручка (Uzum уже вычел возвраты и отмены)"] == 300000
+    assert summary["Чистая прибыль"] == 151000 - 25000 - 12000
+    assert wb["По дням"].max_row == 8
 
 
 async def test_invalid_key_marks_error(owner_client, session, fake):

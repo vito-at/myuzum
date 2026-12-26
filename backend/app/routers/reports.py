@@ -121,7 +121,8 @@ async def problems(user: UserDep, session: SessionDep, shop_id: int | None = Non
         (Sale.status.in_(["CANCELED", "PARTIALLY_CANCELLED"])) | (Sale.qty_cancelled > 0))
         .order_by(Sale.sale_at.desc()))).all():
         o = fbs_cancelled.get((s.shop_id, s.uzum_order_id))
-        qty = s.qty if s.status == "CANCELED" else s.qty_cancelled
+        # у отменённого Uzum ставит amount=0, а отменённые штуки — в amountReturns
+        qty = (s.qty_returned or 1) if s.status == "CANCELED" else s.qty_cancelled
         seen.add((s.shop_id, s.uzum_order_id))
         cancelled.append({"order_id": s.uzum_order_id, "shop": names[s.shop_id], "title": s.product_title,
                           "sku_title": s.sku_title, "status": s.status, "qty": s.qty, "qty_cancelled": qty,
@@ -150,7 +151,7 @@ async def problems(user: UserDep, session: SessionDep, shop_id: int | None = Non
     for s in (await session.scalars(select(Sale).where(
         Sale.shop_id.in_(shop_ids), Sale.issued_at.is_(None), Sale.status != "CANCELED")
         .order_by(Sale.sale_at))).all():
-        units = max(0, s.qty - s.qty_cancelled - s.qty_returned)
+        units = max(0, s.qty - s.qty_cancelled)  # amount у Uzum уже без возвратов
         if units:
             not_issued.append({"order_id": s.uzum_order_id, "shop": names[s.shop_id], "title": s.product_title,
                                "sku_title": s.sku_title, "qty": units, "amount": units * s.seller_price,
