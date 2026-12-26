@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import PurchaseBatch, PurchaseBatchItem, Sale, Shop, Sku
+from app.uzum.images import uzum_image
 
 COVERAGE_DAYS = 30  # на сколько дней продаж рассчитывать новую партию
 
@@ -70,7 +71,8 @@ async def stock_table(session: AsyncSession, org_id: int, shop_id: int | None) -
         out.append({
             "sku_id": sku.id, "shop_id": sku.shop_id, "shop_name": shop_name,
             "uzum_sku_id": sku.uzum_sku_id, "title": sku.product_title or "", "sku_title": sku.title,
-            "article": sku.article or sku.seller_sku_code, "barcode": sku.barcode, "image_url": sku.image_url,
+            "article": sku.article or sku.seller_sku_code, "barcode": sku.barcode,
+            "image_url": uzum_image(sku.image_url),
             "price": sku.price, "qty_fbo": sku.qty_fbo, "qty_fbs": sku.qty_fbs, "stock": stock,
             "qty_defected": sku.qty_defected, "sold_window": sold[sku.id],
             "velocity": round(velocity, 2), "lead_time_days": lead,

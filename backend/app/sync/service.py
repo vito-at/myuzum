@@ -26,6 +26,7 @@ from app.models import (
 from app.security import decrypt_secret
 from app.services.fifo import recompute_for_skus
 from app.uzum.client import UzumAuthError, UzumClient, UzumDailyLimitError
+from app.uzum.images import uzum_image
 
 log = logging.getLogger("sync")
 
@@ -96,7 +97,7 @@ async def sync_products(session: AsyncSession, shop: Shop, client: UzumClient) -
     rows = 0
     async for card in client.iter_products(shop.uzum_shop_id):
         status = (card.get("status") or {}).get("value")
-        image = card.get("previewImg") or card.get("image")
+        image = uzum_image(card.get("previewImg") or card.get("image"))
         stmt = insert(Product).values(
             shop_id=shop.id, uzum_product_id=card["productId"], title=card.get("title") or "",
             category=card.get("category"), status=status, image_url=image,
@@ -117,7 +118,7 @@ async def sync_products(session: AsyncSession, shop: Shop, client: UzumClient) -
                 product_title=sku.get("productTitle") or card.get("title"),
                 barcode=str(sku["barcode"]) if sku.get("barcode") is not None else None,
                 article=sku.get("article"), seller_sku_code=sku.get("sellerItemCode"),
-                price=sku.get("price"), image_url=sku.get("previewImage") or image,
+                price=sku.get("price"), image_url=uzum_image(sku.get("previewImage")) or image,
                 qty_fbo=sku.get("quantityActive") or 0, qty_fbs=sku.get("quantityFbs") or 0,
                 qty_pending=sku.get("quantityPending") or 0,
                 qty_defected=sku.get("quantityDefected") or 0,

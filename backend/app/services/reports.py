@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import ManualExpense, Sale, SaleReturn, Shop, Sku, UzumExpense
+from app.uzum.images import uzum_image
 
 EXCLUDED_EXPENSE_STATUSES = {"CANCELED", "REFUNDED"}
 MANUAL_CATEGORIES = {
@@ -157,7 +158,7 @@ async def compute(session: AsyncSession, org_id: int, shop_id: int | None, d_fro
                 "sku_id": s.sku_id, "shop_id": s.shop_id,
                 "title": (sku.product_title if sku else s.product_title) or "",
                 "sku_title": (sku.title if sku else s.sku_title) or "",
-                "image_url": sku.image_url if sku else None,
+                "image_url": uzum_image(sku.image_url if sku else (s.raw or {}).get("productImage")),
                 "units": 0, "revenue": 0, "returns_amount": 0, "returned_units": 0, "commission": 0,
                 "logistics": 0, "cogs": 0, "returns_cogs": 0, "missing_cost_units": 0,
             }
@@ -205,18 +206,25 @@ async def compute(session: AsyncSession, org_id: int, shop_id: int | None, d_fro
         select(SaleReturn, Sale).join(Sale, Sale.id == SaleReturn.sale_id)
         .where(Sale.shop_id.in_(shop_ids), SaleReturn.return_at >= start, SaleReturn.return_at < end)
     )).all()
-    for r, s in returns:
+    # Возврат вычитаем, только если продажа была засчитана в выручку: отменённые до получения заказы
+    # Uzum тоже помечает «возвращёнными», но выручки по ним не было — вычитать нечего.
+    returned_so_far: dict[int, int] = defaultdict(int)
+    for r, s in sorted(returns, key=lambda x: x[0].return_at):
+        qty = min(r.qty, shipped_units(s) - returned_so_far[s.id])
+        if qty <= 0:
+            continue
+        returned_so_far[s.id] += qty
         d = local_date(r.return_at)
-        amount = s.seller_price * r.qty
+        amount = s.seller_price * qty
         uc = unit_cogs(s)
-        rcogs = (uc or 0) * r.qty
+        rcogs = (uc or 0) * qty
         for t in (total, buckets[bucket_of(d, granularity)], per_shop[s.shop_id]):
             t.returns_amount += amount
             t.returns_cogs += rcogs
-            t.returned_units += r.qty
+            t.returned_units += qty
         row = item_row(s)
         row["returns_amount"] += amount
-        row["returned_units"] += r.qty
+        row["returned_units"] += qty
         row["returns_cogs"] += rcogs
 
     # --- расходы Uzum

@@ -9,6 +9,7 @@ from app.deps import SessionDep, UserDep
 from app.models import FbsOrder, Sale, SaleReturn, Shop, Sku
 from app.services.reports import compute, local_bounds, strip_private
 from app.services.stock import stock_table
+from app.uzum.images import uzum_image
 
 router = APIRouter(prefix="/api", tags=["reports"])
 
@@ -75,7 +76,7 @@ async def list_skus(user: UserDep, session: SessionDep, shop_id: int | None = No
                           | Sku.barcode.ilike(like) | Sku.seller_sku_code.ilike(like))
     rows = (await session.execute(stmt.order_by(Sku.product_title, Sku.title).limit(1000))).all()
     return [{"id": s.id, "shop_id": s.shop_id, "shop_name": n, "title": s.product_title, "sku_title": s.title,
-             "article": s.article or s.seller_sku_code, "barcode": s.barcode, "image_url": s.image_url,
+             "article": s.article or s.seller_sku_code, "barcode": s.barcode, "image_url": uzum_image(s.image_url),
              "archived": s.archived} for s, n in rows]
 
 
